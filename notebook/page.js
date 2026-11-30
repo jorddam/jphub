@@ -100,6 +100,7 @@ const QUICK = [
   ["覚え方", "Give me a short way to remember this: the core image, a typical collocation, and one sentence worth memorising."],
 ];
 function askBox(n, rerender) {
+  if (!data.canWrite) return null;      // an answer is saved with its note, and a read-only device can't save
   if (!hasKey()) {
     return h("div", { class: "ask" }, h("h4", { text: "AIで深掘り" }),
       h("p", { class: "hint" }, "使うときだけ動きます。", h("a", { href: "../settings/", text: "設定" }), "でAnthropicのキーを入れると使えます。"));
@@ -192,7 +193,7 @@ function render() {
 
   const shown = visible();
   const stream = clear($("#stream"));
-  stream.append(composer());
+  if (data.canWrite) stream.append(composer());
   if (!shown.length) stream.append(h("p", { class: "empty", text: "該当するノートはありません。" }));
   let month = "";
   for (const n of shown.slice(0, state.limit)) {
@@ -211,7 +212,7 @@ async function load(openId) {
     if (openId) state.open = openId;
     render();
     if (state.open) document.getElementById("n-" + state.open)?.scrollIntoView({ block: "start" });
-    setSync(data.mode === "none" ? "bad" : "ok", data.mode === "dev" ? "サンプルデータ" : data.mode === "none" ? "未接続" : "同期済み", () => load());
+    setSync(data.mode === "none" ? "bad" : "ok", data.modeLabel, () => load());
   } catch (e) {
     console.error(e);
     setSync("bad", "読み込めませんでした", () => load());

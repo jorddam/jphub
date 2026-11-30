@@ -52,8 +52,9 @@ function card(a) {
     vocab.length ? h("details", {}, h("summary", { text: `単語 ${vocab.length}` }), h("ul", { class: "vocab" }, vocab.map(v => h("li", { text: v })))) : null,
     h("div", { class: "foot2" },
       h("a", { class: "btn", href: a.url, target: "_blank", rel: "noopener", text: "読む ↗" }),
-      h("button", { class: "btn" + (a.read ? "" : " primary"), type: "button", text: a.read ? (a.pending ? "既読（同期中）" : "未読に戻す") : "既読にする",
-        onclick: () => setRead(a, !a.read) })));
+      !data.canWrite ? (a.read ? h("span", { class: "tag jp", text: "既読" }) : null)
+        : h("button", { class: "btn" + (a.read ? "" : " primary"), type: "button", text: a.read ? (a.pending ? "既読（同期中）" : "未読に戻す") : "既読にする",
+          onclick: () => setRead(a, !a.read) })));
 }
 
 function render() {
@@ -78,8 +79,7 @@ function render() {
 
 function showSync() {
   if (checking) return setSync("busy", "新しい記事を確認中…（1分ほど）");
-  setSync(data.mode === "none" || feed.stale ? "bad" : "ok",
-    data.mode === "dev" ? "サンプルデータ" : data.mode === "none" ? "未接続" : "同期済み", () => check(true));
+  setSync(data.mode === "none" || feed.stale ? "bad" : "ok", data.modeLabel, () => check(true));
 }
 async function load() {
   if (!checking) setSync("busy", "読み込み中…");
@@ -97,7 +97,7 @@ async function load() {
 let checking = false;
 async function check(manual) {
   if (checking) return;
-  if (data.mode === "none") return load();
+  if (!data.canWrite) return load();
   checking = true;
   showSync();
   let next = null, failed = false;

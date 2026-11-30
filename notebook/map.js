@@ -444,7 +444,7 @@ function showPanel() {
         h("span", { class: "m", text: `${r.shared.join("・")} — ${r.point.book}` })))))) : null,
     p.summary ? h("details", { class: "sum" }, h("summary", { text: "この回の要約" }), h("p", { text: p.summary })) : null,
     h("div", { class: "btnrow" }, h("a", { class: "btn", href: "./?work=" + encodeURIComponent(p.book), text: "この本のノート" })),
-    editRow(p),
+    data.canWrite ? editRow(p) : null,        // a read-only device shows the map as corrected, and can't correct it
   ].filter(Boolean));
   panel.hidden = false;
   panel.scrollTop = 0;
@@ -540,7 +540,7 @@ function editRow(p) {
 function showEdits() {
   const place = (f, t) => `${fieldOf(f).ja} › ${t}`;
   const line = (label, sub, undo) => h("li", {}, h("div", {}, h("span", { class: "t", text: label }), h("span", { class: "m", text: sub })),
-    h("button", { class: "linkbtn", type: "button", text: "戻す", onclick: undo }));
+    data.canWrite ? h("button", { class: "linkbtn", type: "button", text: "戻す", onclick: undo }) : null);
   const part = (title, rows) => rows.length ? h("div", { class: "field" }, h("span", { class: "lab", text: `${title}（${rows.length}）` }), h("ul", { class: "undo" }, rows)) : null;
   panel.replaceChildren(...[
     h("button", { class: "close", type: "button", text: "閉じる ✕", onclick: () => { panelMode = null; showPanel(); } }),
@@ -583,6 +583,8 @@ const EMPTY = {
   error: "読み込めませんでした。通信を確かめて、右上の「更新」でもう一度試してください。",
   ok: "まだ点がありません。行間でノンフィクションを読み、閉じるときの要約が保存されると、読んだことがここに点として増えていきます。",
 };
+// A read-only device has no token to check: what it lacks is Gyokan's file in the published copy.
+if (data.mode === "view") EMPTY.missing = "閲覧用のコピーに行間のデータがまだ入っていません。";
 function lensButtons() {
   clear($("#lens")).append(...[["field", "分野"], ["book", "本"]].map(([id, ja]) =>
     h("button", { type: "button", "aria-pressed": String(state.lens === id), text: ja, onclick: () => {
@@ -690,7 +692,8 @@ function start() {
   stats(null);
   if (!any) {
     panel.hidden = true; panelMode = null;
-    $("#empty").textContent = hiddenPts.length ? "すべての点を隠しています。上の「編集」から戻せます。" : EMPTY[book.state] || EMPTY.error;
+    $("#empty").textContent = hiddenPts.length ? (data.canWrite ? "すべての点を隠しています。上の「編集」から戻せます。" : "すべての点を隠しています。")
+      : EMPTY[book.state] || EMPTY.error;
     return;
   }
   panelMode = null;
@@ -719,7 +722,7 @@ async function load() {
     // Say what was actually read: a failed fetch is not "synced", and a saved copy is not the latest.
     const good = book.state === "ok" && !book.stale;
     setSync(good ? "ok" : "bad", book.state === "none" ? "未接続" : book.state !== "ok" ? "読み込めませんでした"
-      : book.stale ? "オフライン（保存した分）" : data.mode === "dev" ? "サンプルデータ" : "同期済み", () => load());
+      : book.stale ? "オフライン（保存した分）" : data.modeLabel, () => load());
   } catch (e) {
     console.error(e);
     book = { state: "error", points: [], report: null, stale: true };

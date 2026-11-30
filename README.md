@@ -10,7 +10,7 @@ articles/               the daily five
 notebook/               one place to read every note; opt-in AI
 settings/               tokens and manual sync
 lib/                    shared code: page helpers, data access, library model, notes, AI call
-jobs/                   Python jobs run by GitHub Actions (snapshot, outbox, steam, articles) + tests
+jobs/                   Python jobs run by GitHub Actions (snapshot, outbox, steam, articles, publish) + tests
 deploy/data-repo/       workflow files to copy into the private data repo
 tools/                  local dev server and sample-data builder
 ```
@@ -28,6 +28,13 @@ Open http://localhost:8765/jphub/ . The dev server stands in for GitHub Pages, t
 ```
 py -3.9 -m unittest discover -s jobs/tests
 ```
+
+## Read-only devices
+
+A device that only needs to look opens the hub with a passphrase instead of a token. The `publish` job encrypts
+the data with that passphrase and puts the encrypted files on a public Pages site next to the hub; the hub
+decrypts them on the device and hides everything that writes. The format is described in `lib/view.js` and
+`jobs/view_publish.py`.
 
 ## Rules this code keeps
 

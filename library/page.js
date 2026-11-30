@@ -198,19 +198,21 @@ function openSheet(id) {
 
     w.hasStatus ? h("div", { class: "field" },
       h("span", { class: "lab", text: w.series ? "状態（シリーズ全体）" : "状態" }),
-      h("div", { class: "seg" }, STATUS_BUTTONS.map(([cls, word]) => h("button", { type: "button", "aria-pressed": String(w.cls === cls),
-        text: statusLabel(cls, w.type), onclick: () => w.cls === cls ? null : act(setStatus(w, word ?? w.inUseWord), "シートに送りました") }))),
+      !data.canWrite ? h("span", { text: statusLabel(w.cls, w.type) })
+        : h("div", { class: "seg" }, STATUS_BUTTONS.map(([cls, word]) => h("button", { type: "button", "aria-pressed": String(w.cls === cls),
+          text: statusLabel(cls, w.type), onclick: () => w.cls === cls ? null : act(setStatus(w, word ?? w.inUseWord), "シートに送りました") }))),
       w.pendingId && !w.conflict && !w.failed ? h("span", { class: "hint", text: "シートに反映中です（1分ほど）。" }) : null) : null,
 
     w.series ? h("div", { class: "field" },
       h("span", { class: "lab", text: `巻（${w.volsDone}/${w.volsTotal} 読了）` }),
       h("div", { class: "vols" }, w.vols.map(v => h("span", { class: "vol " + ({ "in progress": "use", finished: "done", "on hold": "hold" }[(v.status || "").toLowerCase()] || ""), text: v.vol || "—" }))),
-      w.cls === "use" ? h("div", { class: "btnrow" }, h("button", { class: "btn primary", type: "button", text: `${w.vol}巻を読了 → 次の巻へ`,
+      w.cls === "use" && data.canWrite ? h("div", { class: "btnrow" }, h("button", { class: "btn primary", type: "button", text: `${w.vol}巻を読了 → 次の巻へ`,
         onclick: () => act(nextVolume(w), "次の巻へ進めました") })) : null) : null,
 
-    w.hasRating && !w.series ? h("div", { class: "field" }, h("span", { class: "lab", text: "評価" }),
-      h("div", { class: "seg" }, [1, 2, 3, 4, 5].map(n => h("button", { type: "button", "aria-pressed": String(String(w.rating) === String(n)),
-        text: "★" + n, onclick: () => act(setRating(w, n), "評価を送りました") })))) : null,
+    w.hasRating && !w.series && (data.canWrite || w.rating) ? h("div", { class: "field" }, h("span", { class: "lab", text: "評価" }),
+      !data.canWrite ? h("span", { text: "★" + w.rating })
+        : h("div", { class: "seg" }, [1, 2, 3, 4, 5].map(n => h("button", { type: "button", "aria-pressed": String(String(w.rating) === String(n)),
+          text: "★" + n, onclick: () => act(setRating(w, n), "評価を送りました") })))) : null,
 
     kv.length ? h("dl", { class: "kv" }, kv.flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])) : null,
     w.synopsis ? h("p", { text: w.synopsis }) : null,
@@ -220,7 +222,7 @@ function openSheet(id) {
       w.link ? h("a", { class: "btn", href: w.link, target: "_blank", rel: "noopener", text: "開く ↗" }) : null,
       w.appid ? h("a", { class: "btn", href: `steam://rungameid/${encodeURIComponent(w.appid)}`, text: "Steamで起動" }) : null,
       w.tab === "Ebooks" ? h("a", { class: "btn", href: "https://jorddam.github.io/gyokan/", target: "_blank", rel: "noopener", text: "行間で読む ↗" }) : null,
-      h("a", { class: "btn", href: `../notebook/?work=${encodeURIComponent(w.title)}`, text: notes ? `ノート ${notes}件` : "ノートを書く" })));
+      notes || data.canWrite ? h("a", { class: "btn", href: `../notebook/?work=${encodeURIComponent(w.title)}`, text: notes ? `ノート ${notes}件` : "ノートを書く" }) : null));
   document.body.append(h("div", { class: "scrim", onclick: closeSheet }), body);
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
@@ -237,7 +239,7 @@ async function load() {
     render();
     if (reopen) openSheet(reopen);
     const waiting = Object.values(pending()).some(p => !p.conflict && !p.failed);
-    const label = data.mode === "dev" ? "サンプルデータ" : data.mode === "none" ? "未接続" : lib.stale ? "オフライン" : "同期済み";
+    const label = lib.stale && data.mode !== "dev" && data.mode !== "none" ? data.staleLabel() : data.modeLabel;
     setSync(waiting ? "busy" : lib.stale || data.mode === "none" ? "bad" : "ok", `${label} · シート ${ago(lib.at)}`, load);
     // On GitHub a change takes about a minute to land; look again a few times.
     clearTimeout(retry);

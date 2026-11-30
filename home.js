@@ -195,6 +195,7 @@ function saveState() {
   setLocal("jphub.pins", pins);
   setLocal("jphub.opened", opened);
   clearTimeout(saveTimer);
+  if (!data.canWrite) return;          // a read-only device keeps its own pins and saves them nowhere else
   saveTimer = setTimeout(() => data.update("state/hub.json", remote => mergeState(remote, true)).catch(() => {}), 1500);
 }
 function mergeState(remote, mineWins) {
@@ -243,7 +244,7 @@ async function load() {
         if (next) toast("新しい記事が届きました");
       });
     }
-    const label = data.mode === "dev" ? "サンプルデータ" : data.mode === "none" ? "未接続" : lib.stale ? "オフライン" : "同期済み";
+    const label = lib.stale && data.mode !== "dev" && data.mode !== "none" ? data.staleLabel() : data.modeLabel;
     setSync(data.mode === "none" || lib.stale ? "bad" : "ok", `${label} · シート ${ago(lib.at)}`, refresh);
   } catch (e) {
     console.error(e);
@@ -254,6 +255,7 @@ let asking = false;
 // 更新: copy the sheet and the Reading Feed again, wait for both, then read. One after the other,
 // because the jobs share a queue on GitHub.
 async function refresh() {
+  if (!data.canWrite) return load();    // a read-only device can't start the jobs; it reads what is published
   setSync("busy", "更新中…（1分ほど）");
   for (const job of ["snapshot", "articles"]) {
     try { await data.runJobAndWait(job); } catch (e) { /* show what we have */ }

@@ -3,6 +3,8 @@
   python jobs/run.py snapshot --data <data repo folder>
   python jobs/run.py outbox   --data <data repo folder>
   python jobs/run.py steam    --data <data repo folder>
+  python jobs/run.py publish  --data <data repo folder> --out <folder> [--gyokan <gyokan.json>]
+                              (the encrypted read-only copy; the passphrase comes from VIEW_PASSPHRASE)
 
 With --fixture the jobs use the JSON stand-in sheet in <data>/_sheet instead of
 Google, so the whole loop can run on a PC with no credentials.
@@ -47,12 +49,21 @@ def adapters(args):
 
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("job", choices=["snapshot", "outbox", "steam", "articles", "covers"])
+    p.add_argument("job", choices=["snapshot", "outbox", "steam", "articles", "covers", "publish"])
     p.add_argument("--data", required=True)
     p.add_argument("--fixture", action="store_true")
     p.add_argument("--limit", type=int, default=int(os.environ.get("COVERS_LIMIT") or 40))
+    p.add_argument("--out", help="publish: the folder that holds the encrypted copy")
+    p.add_argument("--gyokan", help="publish: Gyokan's sync file, if it should be included")
     args = p.parse_args(argv)
     now = now_iso()
+
+    if args.job == "publish":     # the read-only copy; its only secret is the passphrase
+        import view_publish
+        if not args.out:
+            raise SystemExit("publish needs --out")
+        print(json.dumps(view_publish.run(args.data, args.out, os.environ.get("VIEW_PASSPHRASE", ""), gyokan=args.gyokan)))
+        return 0
 
     if args.job == "covers":      # needs no credentials: it reads the snapshots and public pages
         import covers

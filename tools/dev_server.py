@@ -5,6 +5,8 @@
   /jphub/...        the hub's files, at the same path as on GitHub Pages
   /__data/...       GET / PUT / DELETE files in jphub-data-sample (the data repo)
   /__run/<job>      POST: run a job (snapshot, outbox, steam) against the sample sheet
+  /__view/...       GET the encrypted read-only copy in jphub-view-sample, if one has been made with
+                    `jobs/run.py publish` (on GitHub it is the Pages site next to the hub)
 
 It listens on 127.0.0.1 only and is for development; nothing here is deployed.
 """
@@ -32,6 +34,7 @@ def inside(root, rel):
 
 class Handler(BaseHTTPRequestHandler):
     data_dir = ""
+    view_dir = ""
 
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (self.command, self.path))
@@ -52,6 +55,8 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(parts.path)
         if path.startswith("/__data/"):
             return "data", inside(self.data_dir, path[len("/__data/"):].replace("/", os.sep)), parts.query
+        if path.startswith("/__view/"):
+            return "view", inside(self.view_dir, path[len("/__view/"):].replace("/", os.sep)), parts.query
         if path.startswith("/__run/"):
             return "run", path[len("/__run/"):], parts.query
         if path == "/jphub" or path.startswith("/jphub/"):
@@ -118,8 +123,10 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--data", default=os.path.join(os.path.dirname(HUB), "jphub-data-sample"))
+    p.add_argument("--view", default=os.path.join(os.path.dirname(HUB), "jphub-view-sample"))
     args = p.parse_args()
     Handler.data_dir = os.path.abspath(args.data)
+    Handler.view_dir = os.path.abspath(args.view)
     print("hub:  http://localhost:%d/jphub/\ndata: %s" % (args.port, Handler.data_dir), flush=True)
     ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
 

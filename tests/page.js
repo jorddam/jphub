@@ -2,6 +2,7 @@
 
 import { run } from "./harness.js";
 import "./points.test.js";
+import "./view.test.js";
 
 const results = await run(), failed = results.filter(r => !r.ok);
 document.getElementById("sum").textContent = failed.length ? `${failed.length} 件失敗 / ${results.length} 件` : `${results.length} 件すべて合格`;

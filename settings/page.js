@@ -33,6 +33,37 @@ function connection() {
     h("div", { class: "btnrow" }, save, forget), status);
 }
 
+// A device that only needs to look: one passphrase instead of a token. It is turned into a key here and
+// only the key is kept. The fields are a real form, so the browser's password manager can offer to fill it in.
+function viewing() {
+  const phrase = h("input", { class: "input", type: "password", name: "password", autocomplete: "current-password", required: true, "aria-label": "合言葉" });
+  const status = h("p", { class: "hint", text: data.mode === "view" ? "確認中…"
+    : data.mode === "github" ? "この端末にはトークンがあるので、合言葉は使われません。" : data.viewSettings()?.key ? "合言葉は保存されています。" : "まだ入れていません。" });
+  if (data.mode === "view") data.checkView().then(n => { status.textContent = `この端末は閲覧のみで開いています（${n}件）。`; },
+    e => { status.textContent = e.code === "view_key" ? "合言葉が変わったようです。もう一度入れてください。" : "いまは確認できませんでした。"; });
+  const open = h("button", { class: "btn primary", type: "submit", text: "開く" });
+  const form = h("form", { class: "form", onsubmit: async e => {
+    e.preventDefault();
+    open.disabled = true;
+    status.textContent = "確認中…";
+    try {
+      const n = await data.enterPassphrase(phrase.value);
+      status.textContent = `開けました（${n}件）。`;
+      setTimeout(() => { location.href = "../"; }, 900);
+    } catch (err) {
+      status.textContent = err.code === "view_key" ? "合言葉が違います。" : err.code === "view_none" ? "閲覧用のコピーがまだ公開されていません。" : "確認できませんでした。通信を確かめてください。";
+      open.disabled = false;
+    }
+  } },
+    h("input", { type: "text", name: "username", autocomplete: "username", value: "日本語ハブ", hidden: true, "aria-hidden": "true", tabindex: "-1" }),
+    field("合言葉", phrase, "見るだけの端末用です。トークンは要りません。ここからは何も書き換えられません。"),
+    h("div", { class: "btnrow" }, open,
+      h("button", { class: "btn", type: "button", text: "この端末から消す", onclick: () => { data.forgetPassphrase(); phrase.value = ""; status.textContent = "消しました。"; } })),
+    status);
+  return h("section", { class: "panel", style: { "--c": "var(--m)" } },
+    h("header", {}, h("span", { class: "lmark", text: "閲" }), h("h2", { text: "閲覧のみ（合言葉）" })), form);
+}
+
 function ai() {
   const key = h("input", { class: "input", type: "password", value: local("jphub.ai", {}).key || null, autocomplete: "off", placeholder: "sk-ant-…" });
   const u = local("jphub.aiUsage", { in: 0, out: 0, calls: 0 });
@@ -65,6 +96,11 @@ function sync() {
       h("button", { class: "btn", type: "button", text: "この端末のキャッシュを消す", onclick: () => { indexedDB.deleteDatabase("jphub"); toast("消しました"); } })));
 }
 
-function render() { clear($("#sections")).append(connection(), ai(), sync()); }
+// A device with nothing yet is most likely one that only needs to look, so the passphrase comes first there.
+// A read-only device has no use for the AI key (answers are saved with their notes) or for the jobs.
+function render() {
+  clear($("#sections")).append(...(data.mode === "view" ? [viewing(), connection()]
+    : data.mode === "none" ? [viewing(), connection(), ai(), sync()] : [connection(), ai(), sync(), viewing()]));
+}
 render();
-setSync(data.mode === "none" ? "bad" : "ok", data.mode === "dev" ? "サンプルデータ" : data.mode === "none" ? "未接続" : "接続済み");
+setSync(data.mode === "none" ? "bad" : "ok", { dev: "サンプルデータ", github: "接続済み", view: "閲覧のみ", none: "未接続" }[data.mode]);
