@@ -27,10 +27,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Are the secrets here yet?
+        id: ready
+        env:
+          VIEW_TOKEN: ${{ secrets.VIEW_TOKEN }}
+          VIEW_PASSPHRASE: ${{ secrets.VIEW_PASSPHRASE }}
+        run: |
+          if [ -n "$VIEW_TOKEN" ] && [ -n "$VIEW_PASSPHRASE" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Waiting for the VIEW_TOKEN and VIEW_PASSPHRASE secrets; nothing was published."
+          fi
       - uses: actions/checkout@v5
+        if: steps.ready.outputs.ok == 'true'
       - uses: actions/checkout@v5
+        if: steps.ready.outputs.ok == 'true'
         with: { repository: jorddam/jphub, path: .hub }
       - name: What is published now
+        if: steps.ready.outputs.ok == 'true'
         env:
           VIEW_TOKEN: ${{ secrets.VIEW_TOKEN }}
           VIEW_REPO: ${{ vars.VIEW_REPO }}
@@ -43,6 +57,7 @@ jobs:
             echo "nothing published yet"
           fi
       - name: Gyokan's notes (left out if the token can't read them)
+        if: steps.ready.outputs.ok == 'true'
         env:
           VIEW_TOKEN: ${{ secrets.VIEW_TOKEN }}
           GYOKAN_REPO: ${{ vars.GYOKAN_SYNC_REPO || 'jorddam/gyokan-sync' }}
@@ -51,10 +66,12 @@ jobs:
             "https://api.github.com/repos/${GYOKAN_REPO}/contents/gyokan.json" -o "$RUNNER_TEMP/gyokan.json" \
             || { rm -f "$RUNNER_TEMP/gyokan.json"; echo "::warning::Gyokan's sync file could not be read; publishing without it"; }
       - name: Encrypt
+        if: steps.ready.outputs.ok == 'true'
         env:
           VIEW_PASSPHRASE: ${{ secrets.VIEW_PASSPHRASE }}
         run: python3 .hub/jobs/run.py publish --data . --out .view --gyokan "$RUNNER_TEMP/gyokan.json"
       - name: Publish if anything changed
+        if: steps.ready.outputs.ok == 'true'
         # One commit, replaced each time: the copy has no history worth keeping, and the repo stays small.
         run: |
           cd .view
