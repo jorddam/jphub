@@ -74,6 +74,13 @@ def main(argv=None):
     if args.job == "steam":
         import steam
         out = steam.run(args.data, now, sheet=sheet)
+        if "skipped" in out:      # Steam was busy. One missed day is fine; several in a row fail the job.
+            level = "error" if out["stale"] else "warning"
+            note = "::%s::Steam gave no reading today (%s). Last reading: %s." % (
+                level, out["skipped"], out["lastReading"] or "none yet")
+            print(note, file=sys.stdout if os.environ.get("GITHUB_ACTIONS") else sys.stderr)
+            print(json.dumps(out, ensure_ascii=False))
+            return 1 if out["stale"] else 0
         if out["sheetCells"]:
             library_snapshot.run(args.data, sheet, now, only_tabs=["Games (PC)"])
         print(json.dumps(out, ensure_ascii=False))

@@ -6,11 +6,18 @@ of play in the last 30 days (and some play in the last 21).
 Source: the public profile page (no key), which lists only the few most-played
 recent games. With STEAM_API_KEY set, the Web API is used instead and covers
 every game played in the last two weeks.
+
+Steam often turns away requests from shared servers ("429 Too Many Requests").
+The job tries again a few times, and if Steam still says no it skips the day:
+total hours are cumulative, so the next reading catches up. It fails only when
+there has been no reading for STALE_DAYS, so a real outage still gets noticed.
 """
 import datetime
 import json
 import os
 import re
+import time
+import urllib.error
 import urllib.request
 
 from lib.library import BY_TAB, cell, columns, status_class
@@ -18,12 +25,33 @@ from lib.library import BY_TAB, cell, columns, status_class
 MIN_HOURS_30D = 1.0
 ACTIVE_DAYS = 21
 KEEP_DAYS = 45
+RETRY_WAITS = (5, 20, 60)    # seconds before the second, third and fourth try
+MAX_WAIT = 60                # the longest a Retry-After header can make one wait
+STALE_DAYS = 4               # this long without a reading is more than a bad morning
 
 
-def _get(url):
+class Busy(Exception):
+    """Steam turned the request away for now: a rate limit, a server error or no connection."""
+
+
+def _get(url, waits=RETRY_WAITS, sleep=time.sleep):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (playtime-ledger)"})
-    with urllib.request.urlopen(req, timeout=30) as res:
-        return res.read().decode("utf-8", "replace")
+    for wait in tuple(waits) + (None,):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as res:
+                return res.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code != 429 and e.code < 500:      # a wrong key or profile won't fix itself: fail
+                raise
+            why = "HTTP %d" % e.code
+            after = (e.headers.get("Retry-After") or "") if e.headers else ""
+            if wait is not None and after.isdigit():
+                wait = min(max(wait, int(after)), MAX_WAIT)
+        except OSError as e:                        # no connection, a timeout
+            why = type(e).__name__
+        if wait is None:
+            raise Busy(why)                         # the address is left out: it can hold the API key
+        sleep(wait)
 
 
 def profile_id(data_dir):
@@ -152,7 +180,12 @@ def run(data_dir, now, sheet=None, seen=None):
         if not profile:
             raise SystemExit("no Steam profile: set STEAM_PROFILE or steamProfile in config/ids.json")
         key = os.environ.get("STEAM_API_KEY")
-        seen = fetch_web_api(key, profile) if key else fetch_profile_xml(profile)
+        try:
+            seen = fetch_web_api(key, profile) if key else fetch_profile_xml(profile)
+        except Busy as e:       # nothing is written: the ledger keeps the date of its last reading
+            last = ledger.get("at")
+            stale = not last or (_day(now) - _day(last)).days >= STALE_DAYS
+            return {"skipped": str(e), "lastReading": last, "stale": stale}
     ledger = update_ledger(ledger, seen, now[:10])
     ledger["at"] = now
     ledger["source"] = "web-api" if os.environ.get("STEAM_API_KEY") else "profile-page"
