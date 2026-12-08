@@ -38,7 +38,7 @@ async function setRead(rec, value) {
   render();
   const id = "o_" + new Date().toISOString().replace(/[-:.]/g, "").slice(0, 15) + "_" + Math.random().toString(36).slice(2, 6);
   try {
-    await data.create(`outbox/pending/${id}.json`, { id, at: new Date().toISOString(), app: "articles", target: "airtable",
+    await data.create(`outbox/pending/${id}.json`, { id, at: new Date().toISOString(), app: "articles", target: "articles",
       match: { id: rec.id }, set: { Read: value } });
     if (data.mode === "dev") await data.runJob("outbox");
   } catch (e) {

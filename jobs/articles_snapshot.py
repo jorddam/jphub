@@ -1,7 +1,7 @@
-"""Copy the Airtable Reading Feed (the daily five) into snapshots/articles/<YYYY-MM>.json.
+"""Copy the daily five from the Notion archive into snapshots/articles/<YYYY-MM>.json.
 
-The monthly files are the hub's permanent copy of every article. Airtable only keeps a recent
-window, so a record the feed no longer returns stays in its month file; nothing is ever dropped here.
+The monthly files are the hub's own copy of every article. A record the feed no longer returns
+stays in its month file; nothing is ever dropped here.
 snapshots/articles/index.json lists the months on hand, for the page that browses the history.
 """
 import datetime

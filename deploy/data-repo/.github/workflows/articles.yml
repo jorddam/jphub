@@ -1,4 +1,4 @@
-# Copies the Airtable Reading Feed (the daily five) into snapshots/articles/.
+# Copies the daily five from the Notion archive (読み物 — Archive) into snapshots/articles/.
 name: articles
 on:
   schedule:
@@ -28,6 +28,7 @@ jobs:
         with: { repository: jorddam/jphub, path: .hub }
       - run: python3 .hub/jobs/run.py articles --data .
         env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}     # the archive in Notion; Airtable below is the fallback without it
           AIRTABLE_TOKEN: ${{ secrets.AIRTABLE_TOKEN }}
           AIRTABLE_BASE: ${{ vars.AIRTABLE_BASE }}
           AIRTABLE_TABLE: ${{ vars.AIRTABLE_TABLE }}

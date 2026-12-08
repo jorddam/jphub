@@ -31,6 +31,7 @@ jobs:
         env:
           GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
           SHEET_ID: ${{ vars.SHEET_ID }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}     # read marks go to the Notion archive
           AIRTABLE_TOKEN: ${{ secrets.AIRTABLE_TOKEN }}
           AIRTABLE_BASE: ${{ vars.AIRTABLE_BASE }}
           AIRTABLE_TABLE: ${{ vars.AIRTABLE_TABLE }}

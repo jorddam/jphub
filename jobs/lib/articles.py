@@ -1,7 +1,11 @@
-"""The Airtable Reading Feed: the real table, and the hub's own monthly files (also the stand-in for tests)."""
+"""Where the daily five come from: the Notion archive (読み物 — Archive), the older Airtable
+Reading Feed, and the hub's own monthly files (also the stand-in for tests)."""
+import datetime
 import glob
 import json
 import os
+import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -84,3 +88,102 @@ class AirtableArticles:
             offset = page.get("offset")
             if not offset:
                 return out
+
+
+# ---- Notion ----------------------------------------------------------------------------------
+
+NOTION_VERSION = "2026-03-11"          # pages come back with every property on this version
+ARCHIVE = "430d9e45-6ca4-8198-9f45-000bd2465f7c"   # data source of 読み物 — Archive (an id, not a secret)
+PROPS = {
+    "jp": "Title JP", "en": "Title EN", "url": "URL", "source": "Source", "author": "Author",
+    "published": "Published", "summary": "Summary", "hook": "Hook", "category": "Category",
+    "difficulty": "Difficulty", "length": "Length", "vocab": "Key Vocab", "read": "Read", "added": "Added",
+}
+PAGE_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _value(prop):
+    """A Notion property value as the plain value the hub stores."""
+    kind = (prop or {}).get("type")
+    v = (prop or {}).get(kind)
+    if kind in ("title", "rich_text"):
+        return "".join(part.get("plain_text", "") for part in v or []) or None
+    if kind == "select":
+        return (v or {}).get("name")
+    if kind == "date":
+        return (v or {}).get("start")
+    return v            # url, checkbox, number
+
+
+def _utc(stamp):
+    """Notion's date-time (any offset) as the UTC form the month files have always used."""
+    if not stamp or "T" not in stamp:
+        return stamp
+    try:
+        t = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return stamp
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=datetime.timezone.utc)
+    return t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def row_from_page(page):
+    props = page.get("properties", {})
+    row = {name: _value(props.get(prop)) for name, prop in PROPS.items()}
+    # Articles that began in Airtable keep that id, so read marks and links made before the move still match.
+    row = dict({"id": _value(props.get("Airtable ID")) or page["id"].replace("-", "")}, **row)
+    row["read"] = bool(row.get("read"))
+    row["added"] = _utc(row.get("added"))
+    return row
+
+
+class NotionArticles:
+    """Notion REST API. Needs the token of a connection that the archive database is shared with."""
+
+    def __init__(self, token, data_source=ARCHIVE):
+        self.token, self.source = token, data_source
+
+    def _call(self, method, path, body=None):
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        for attempt in range(4):
+            req = urllib.request.Request("https://api.notion.com/v1/" + path, data=data, method=method, headers={
+                "Authorization": "Bearer " + self.token, "Notion-Version": NOTION_VERSION,
+                "Content-Type": "application/json", "User-Agent": "jphub-jobs/1"})
+            try:
+                with urllib.request.urlopen(req, timeout=60) as res:
+                    return json.loads(res.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and attempt < 3:           # asked to slow down
+                    time.sleep(min(float(e.headers.get("Retry-After") or 2), 30))
+                    continue
+                # Notion's error body says which id or permission is wrong; it holds no secret.
+                raise SystemExit("Notion answered %s: %s" % (e.code, e.read().decode("utf-8", "replace")[:400]))
+
+    def _query(self, flt):
+        cursor = None
+        while True:
+            body = {"filter": flt, "page_size": 100}
+            if cursor:
+                body["start_cursor"] = cursor
+            page = self._call("POST", "data_sources/%s/query" % self.source, body)
+            for item in page.get("results", []):
+                if item.get("object") == "page":
+                    yield item
+            cursor = page.get("next_cursor")
+            if not page.get("has_more") or not cursor:
+                return
+
+    def list_since(self, iso_date):
+        """Every article added on or after iso_date, as the hub's article rows."""
+        return [row_from_page(p) for p in self._query({"property": "Added", "date": {"on_or_after": iso_date}})]
+
+    def set_read(self, record_id, value):
+        page_id = record_id if PAGE_ID.match(record_id) else None
+        if not page_id:
+            found = list(self._query({"property": "Airtable ID", "rich_text": {"equals": record_id}}))
+            if not found:
+                return False
+            page_id = found[0]["id"]
+        self._call("PATCH", "pages/" + page_id, {"properties": {"Read": {"checkbox": bool(value)}}})
+        return True

@@ -9,7 +9,8 @@
 With --fixture the jobs use the JSON stand-in sheet in <data>/_sheet instead of
 Google, so the whole loop can run on a PC with no credentials.
 In a GitHub Action the credentials come from the environment:
-  GOOGLE_SA_JSON, SHEET_ID, AIRTABLE_TOKEN, AIRTABLE_BASE, AIRTABLE_TABLE
+  GOOGLE_SA_JSON, SHEET_ID, NOTION_TOKEN (and NOTION_DATA_SOURCE to point at another archive)
+  Without NOTION_TOKEN the articles still come from Airtable: AIRTABLE_TOKEN, AIRTABLE_BASE, AIRTABLE_TABLE
 """
 import argparse
 import datetime
@@ -21,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import library_snapshot  # noqa: E402
 import outbox_apply  # noqa: E402
-from lib.articles import AirtableArticles, FixtureArticles  # noqa: E402
+from lib.articles import ARCHIVE, AirtableArticles, FixtureArticles, NotionArticles  # noqa: E402
 from lib.sheets import FixtureSheet, GoogleSheet  # noqa: E402
 
 
@@ -41,7 +42,9 @@ def adapters(args):
     elif args.job in ("snapshot", "outbox"):
         raise SystemExit("GOOGLE_SA_JSON and SHEET_ID are required for this job")
     articles = None
-    if os.environ.get("AIRTABLE_TOKEN"):
+    if os.environ.get("NOTION_TOKEN"):
+        articles = NotionArticles(os.environ["NOTION_TOKEN"], os.environ.get("NOTION_DATA_SOURCE") or ARCHIVE)
+    elif os.environ.get("AIRTABLE_TOKEN"):
         articles = AirtableArticles(os.environ["AIRTABLE_TOKEN"], os.environ["AIRTABLE_BASE"],
                                     os.environ["AIRTABLE_TABLE"])
     return sheet, articles
@@ -87,9 +90,9 @@ def main(argv=None):
     elif args.job == "articles":
         import articles_snapshot
         if isinstance(articles, FixtureArticles) or articles is None:
-            print(json.dumps({"skipped": "needs AIRTABLE_TOKEN"}))
+            print(json.dumps({"skipped": "needs NOTION_TOKEN"}))
         else:
-            print(json.dumps({"months": articles_snapshot.run(args.data, articles, now)}))
+            print(json.dumps({"from": type(articles).__name__, "months": articles_snapshot.run(args.data, articles, now)}))
     elif args.job == "snapshot":
         changed = library_snapshot.run(args.data, sheet, now)
         print(json.dumps({"changed": changed}, ensure_ascii=False))

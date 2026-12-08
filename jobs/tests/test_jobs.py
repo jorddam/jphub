@@ -277,5 +277,82 @@ class Articles(Base):
             self.assertTrue(json.load(f)["records"][0]["read"])
 
 
+def notion_page(page_id, title, added, airtable_id="", read=False):
+    text = lambda v: [{"plain_text": v}] if v else []
+    return {"object": "page", "id": page_id, "properties": {
+        "Title JP": {"type": "title", "title": [{"plain_text": title[:1]}, {"plain_text": title[1:]}]},
+        "Title EN": {"type": "rich_text", "rich_text": text("English")},
+        "URL": {"type": "url", "url": "https://example.jp/a"},
+        "Source": {"type": "rich_text", "rich_text": text("オモコロ")},
+        "Author": {"type": "rich_text", "rich_text": []},
+        "Published": {"type": "date", "date": {"start": "2026-12-01", "end": None}},
+        "Added": {"type": "date", "date": {"start": added}},
+        "Category": {"type": "select", "select": {"name": "エッセイ / Essay"}},
+        "Difficulty": {"type": "select", "select": {"name": "N2"}},
+        "Length": {"type": "select", "select": None},
+        "Summary": {"type": "rich_text", "rich_text": text("S")},
+        "Hook": {"type": "rich_text", "rich_text": text("H")},
+        "Key Vocab": {"type": "rich_text", "rich_text": text("語（ご） - word")},
+        "Read": {"type": "checkbox", "checkbox": read},
+        "Airtable ID": {"type": "rich_text", "rich_text": text(airtable_id)}}}
+
+
+class Notion(Base):
+    def feed(self, pages):
+        from lib.articles import NotionArticles
+        feed, calls = NotionArticles("token"), []
+
+        def call(method, path, body=None):
+            calls.append((method, path, body))
+            if method == "PATCH":
+                return {}
+            flt = body["filter"]
+            if flt["property"] == "Airtable ID":
+                hits = [p for p in pages if p["properties"]["Airtable ID"]["rich_text"]
+                        and p["properties"]["Airtable ID"]["rich_text"][0]["plain_text"] == flt["rich_text"]["equals"]]
+                return {"results": hits, "has_more": False, "next_cursor": None}
+            start = int(body.get("start_cursor") or 0)          # two per page, to exercise the paging
+            return {"results": pages[start:start + 2], "has_more": start + 2 < len(pages),
+                    "next_cursor": str(start + 2) if start + 2 < len(pages) else None}
+        feed._call = call
+        return feed, calls
+
+    def test_pages_become_article_rows(self):
+        pages = [notion_page("11111111-2222-3333-4444-555555555555", "題名", "2026-12-08T06:12:00.000-05:00", "recOld", True),
+                 notion_page("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "新しい", "2026-12-09T11:05:00.000+00:00"),
+                 notion_page("99999999-bbbb-cccc-dddd-eeeeeeeeeeee", "三つ目", "2026-12-09T11:05:00.000Z")]
+        feed, calls = self.feed(pages)
+        rows = feed.list_since("2026-11-01")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][1], "data_sources/430d9e45-6ca4-8198-9f45-000bd2465f7c/query")
+        self.assertEqual(calls[0][2]["filter"], {"property": "Added", "date": {"on_or_after": "2026-11-01"}})
+        self.assertEqual(rows[0], {
+            "id": "recOld", "jp": "題名", "en": "English", "url": "https://example.jp/a", "source": "オモコロ",
+            "author": None, "published": "2026-12-01", "summary": "S", "hook": "H", "category": "エッセイ / Essay",
+            "difficulty": "N2", "length": None, "vocab": "語（ご） - word", "read": True,
+            "added": "2026-12-08T11:12:00.000Z"})
+        # An article that never was in Airtable is known by its Notion page id.
+        self.assertEqual([r["id"] for r in rows[1:]], ["aaaaaaaabbbbccccddddeeeeeeeeeeee", "99999999bbbbccccddddeeeeeeeeeeee"])
+        self.assertEqual(list(rows[0]), list(rows[1]))
+
+    def test_read_marks_find_the_page_either_way(self):
+        pages = [notion_page("11111111-2222-3333-4444-555555555555", "題名", "2026-12-08T11:12:00.000Z", "recOld")]
+        feed, calls = self.feed(pages)
+        self.assertTrue(feed.set_read("recOld", True))
+        self.assertEqual(calls[-1], ("PATCH", "pages/11111111-2222-3333-4444-555555555555", {"properties": {"Read": {"checkbox": True}}}))
+        self.assertTrue(feed.set_read("aaaaaaaabbbbccccddddeeeeeeeeeeee", False))
+        self.assertEqual(calls[-1][1], "pages/aaaaaaaabbbbccccddddeeeeeeeeeeee")
+        self.assertFalse(feed.set_read("recGone", True))
+
+    def test_the_copy_job_reads_notion(self):
+        import articles_snapshot
+        pages = [notion_page("11111111-2222-3333-4444-555555555555", "題名", "2026-11-30T11:12:00.000Z", "recOld"),
+                 notion_page("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "新しい", "2026-12-09T11:05:00.000Z")]
+        feed, _ = self.feed(pages)
+        self.assertEqual(articles_snapshot.run(self.dir, feed, "2026-12-09T12:00:00Z"), ["2026-11", "2026-12"])
+        with open(os.path.join(self.dir, "snapshots", "articles", "2026-12.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["records"][0]["jp"], "新しい")
+
+
 if __name__ == "__main__":
     unittest.main()

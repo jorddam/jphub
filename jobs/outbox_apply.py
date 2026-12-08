@@ -171,8 +171,8 @@ def apply_article_request(req, articles, data_dir):
     if not isinstance(rec, str) or set(change) != {"Read"} or not isinstance(change["Read"], bool):
         return {"result": "rejected", "detail": "only an article's Read box can be set"}
     in_feed = articles.set_read(rec, change["Read"])
-    # Mark the hub's own copy too. It is the only copy of an article Airtable has let go of, and the
-    # copy job no longer refreshes months older than last month.
+    # Mark the hub's own copy too: the copy job only refreshes this month and last, and an article
+    # that has left the feed (Airtable kept a recent window only) exists nowhere else for the hub.
     in_files = in_feed if isinstance(articles, FixtureArticles) else FixtureArticles(data_dir).set_read(rec, change["Read"])
     return {"result": "applied" if in_feed or in_files else "row_missing"}
 
@@ -208,7 +208,7 @@ def run(data_dir, sheet, articles, now):
             # After a conflict the snapshot is stale too, so refresh it and show what the sheet has.
             if out["result"] in ("applied", "conflict"):
                 touched.add(req["tab"])
-        elif req.get("target") == "airtable" and articles is not None:
+        elif req.get("target") in ("articles", "airtable") and articles is not None:   # "airtable": the name older pages send
             out = apply_article_request(req, articles, data_dir)
         else:
             out = {"result": "rejected", "detail": "unknown target"}
