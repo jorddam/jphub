@@ -1,11 +1,21 @@
 import { h, $, clear, topbar, setSync, ago, toast, local, setLocal } from "../lib/core.js";
 import * as data from "../lib/data.js";
-import { loadArticles, articlesDue, fetchNewArticles } from "../lib/sources.js";
+import { loadArticles, articlesDue, fetchNewArticles, loadArticleMonths, loadArticleMonth } from "../lib/sources.js";
 
 topbar("articles");
 
-const state = { filter: "all" };
+const state = { filter: "all", q: "" };
 let feed = { records: [] };
+// The history beyond this month and last: the months on hand, and the ones opened so far.
+let months = [];
+const older = new Map();      // month -> records
+const nextMonth = () => months.find(m => !(feed.months || []).includes(m.month) && !older.has(m.month));
+const everything = () => {
+  const seen = new Set(feed.records.map(r => r.id));
+  const rest = [...older.values()].flat().filter(r => !seen.has(r.id));
+  return rest.length ? [...feed.records, ...rest].sort((a, b) => (b.added || "").localeCompare(a.added || "")) : feed.records;
+};
+const matches = (r, q) => [r.jp, r.en, r.source, r.author, r.hook, r.summary].some(v => String(v || "").toLowerCase().includes(q));
 const PENDING = "jphub.readPending";
 
 // Read marks sent but not yet confirmed. They show at once and clear when the feed agrees.
@@ -57,8 +67,37 @@ function card(a) {
           onclick: () => setRead(a, !a.read) })));
 }
 
+async function openMonth(month) {
+  older.set(month, await loadArticleMonth(month));
+}
+let opening = false;
+async function openMore(all) {
+  if (opening) return;
+  opening = true;
+  render();
+  try {
+    do { const m = nextMonth(); if (!m) break; await openMonth(m.month); } while (all);
+  } catch (e) {
+    console.error(e);
+    toast("読み込めませんでした。少ししてからもう一度。");
+  }
+  opening = false;
+  render();
+}
+
+function moreButton() {
+  const m = nextMonth();
+  if (!m) return null;
+  const [y, mo] = m.month.split("-").map(Number);
+  return h("div", { class: "more" },
+    h("button", { class: "btn", type: "button", disabled: opening ? "" : null, text: opening ? "読み込み中…" : `${y}年${mo}月の記事（${m.count}本）`, onclick: () => openMore(false) }),
+    h("button", { class: "btn", type: "button", disabled: opening ? "" : null, text: "すべての月を開く", onclick: () => openMore(true) }));
+}
+
 function render() {
-  const records = withPending(feed.records);
+  const q = state.q.trim().toLowerCase();
+  const all = withPending(everything());
+  const records = q ? all.filter(r => matches(r, q)) : all;
   const unread = records.filter(r => !r.read).length;
   clear($("#filters")).append(...[["all", "すべて", records.length], ["unread", "未読", unread]].map(([id, ja, n]) =>
     h("button", { class: "chip", type: "button", "aria-pressed": String(state.filter === id), onclick: () => { state.filter = id; render(); } },
@@ -66,7 +105,7 @@ function render() {
   const shown = records.filter(r => state.filter === "all" || !r.read);
   $("#count").textContent = feed.at ? `取得 ${ago(feed.at)}` : "";
   const days = clear($("#days"));
-  if (!shown.length) days.append(h("p", { class: "empty", text: records.length ? "未読はありません。" : "記事がまだありません。" }));
+  if (!shown.length) days.append(h("p", { class: "empty", text: q ? "見つかりませんでした。" : records.length ? "未読はありません。" : "記事がまだありません。" }));
   const byDay = new Map();
   for (const r of shown) { const d = (r.added || "").slice(0, 10); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(r); }
   for (const [d, list] of byDay) {
@@ -75,7 +114,17 @@ function render() {
     days.append(h("section", {}, h("h2", { class: "dayh", text: `${label} · ${list.filter(r => r.read).length}/${list.length} 既読` }),
       h("div", { class: "arts" }, list.map(card))));
   }
+  const more = moreButton();
+  if (more) days.append(more);
 }
+
+// Searching looks through the whole history, so it opens every month first.
+let searchTimer = 0;
+$("#q").addEventListener("input", e => {
+  state.q = e.target.value;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { if (state.q.trim() && nextMonth()) openMore(true); else render(); }, 250);
+});
 
 function showSync() {
   if (checking) return setSync("busy", "新しい記事を確認中…（1分ほど）");
@@ -85,6 +134,9 @@ async function load() {
   if (!checking) setSync("busy", "読み込み中…");
   try {
     feed = await loadArticles();
+    months = await loadArticleMonths().catch(() => months);
+    // Months already opened are read again, so a read mark shows there too.
+    await Promise.all([...older.keys()].map(m => openMonth(m).catch(() => null)));
     render();
     showSync();
   } catch (e) {

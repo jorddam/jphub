@@ -12,3 +12,5 @@
 .art details summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .art .vocab { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 14.5px; }
 .art .foot2 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.search { width: auto; flex: 1 1 180px; max-width: 320px; padding: 6px 12px; }
+.more { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 6px 0 2px; }

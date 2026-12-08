@@ -7,6 +7,7 @@ someone else changed since the app last saw it is left alone.
 import json
 import os
 
+from lib.articles import FixtureArticles
 from lib.library import (BY_TAB, WRITABLE_STATUS, cell, columns, series_status, status_class,
                          vol_sort_key)
 
@@ -164,12 +165,16 @@ def apply_sheet_request(req, sheet):
     return _apply_row(req, cfg, sheet, values, cols)
 
 
-def apply_article_request(req, articles):
+def apply_article_request(req, articles, data_dir):
     rec = (req.get("match") or {}).get("id")
     change = req.get("set") or {}
     if not isinstance(rec, str) or set(change) != {"Read"} or not isinstance(change["Read"], bool):
         return {"result": "rejected", "detail": "only an article's Read box can be set"}
-    return {"result": "applied" if articles.set_read(rec, change["Read"]) else "row_missing"}
+    in_feed = articles.set_read(rec, change["Read"])
+    # Mark the hub's own copy too. It is the only copy of an article Airtable has let go of, and the
+    # copy job no longer refreshes months older than last month.
+    in_files = in_feed if isinstance(articles, FixtureArticles) else FixtureArticles(data_dir).set_read(rec, change["Read"])
+    return {"result": "applied" if in_feed or in_files else "row_missing"}
 
 
 def run(data_dir, sheet, articles, now):
@@ -204,7 +209,7 @@ def run(data_dir, sheet, articles, now):
             if out["result"] in ("applied", "conflict"):
                 touched.add(req["tab"])
         elif req.get("target") == "airtable" and articles is not None:
-            out = apply_article_request(req, articles)
+            out = apply_article_request(req, articles, data_dir)
         else:
             out = {"result": "rejected", "detail": "unknown target"}
         record = {"id": req.get("id") or name[:-5], "app": req.get("app"), "tab": req.get("tab"),

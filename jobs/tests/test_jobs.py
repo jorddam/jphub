@@ -223,10 +223,58 @@ class Articles(Base):
                         {"id": "c", "added": "2026-11-21T11:14:50.000Z", "read": False}]
         feed = Feed()
         self.assertEqual(articles_snapshot.run(self.dir, feed, NOW), ["2026-10", "2026-11"])
-        self.assertEqual(feed.since, "2026-10-01")
+        self.assertEqual(feed.since, "2000-01-01")     # the first run copies the whole history
         with open(os.path.join(self.dir, "snapshots", "articles", "2026-11.json"), encoding="utf-8") as f:
             self.assertEqual([r["id"] for r in json.load(f)["records"]], ["a", "c"])
         self.assertEqual(articles_snapshot.run(self.dir, feed, "2026-11-22T13:00:00Z"), [])
+        self.assertEqual(feed.since, "2026-10-01")     # after that, this month and last
+        with open(os.path.join(self.dir, "snapshots", "articles", "index.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["months"], [{"month": "2026-10", "count": 1}, {"month": "2026-11", "count": 2}])
+
+    def test_articles_the_feed_no_longer_has_are_kept(self):
+        import articles_snapshot
+
+        class Feed:
+            def __init__(self, records):
+                self.records = records
+
+            def list_since(self, iso):
+                return [dict(r) for r in self.records]
+        a = {"id": "a", "added": "2026-11-22T18:20:12.000Z", "read": False}
+        c = {"id": "c", "added": "2026-11-21T11:14:50.000Z", "read": True}
+        articles_snapshot.run(self.dir, Feed([a, c]), NOW)
+        # Airtable was trimmed: c is gone, a was marked read, d is new.
+        d = {"id": "d", "added": "2026-11-23T11:00:00.000Z", "read": False}
+        later = "2026-11-23T13:00:00Z"
+        self.assertEqual(articles_snapshot.run(self.dir, Feed([dict(a, read=True), d]), later), ["2026-11"])
+        path = os.path.join(self.dir, "snapshots", "articles", "2026-11.json")
+        with open(path, encoding="utf-8") as f:
+            records = json.load(f)["records"]
+        self.assertEqual([(r["id"], r["read"]) for r in records], [("d", False), ("a", True), ("c", True)])
+        # An empty answer from the feed changes nothing.
+        self.assertEqual(articles_snapshot.run(self.dir, Feed([]), later), [])
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(len(json.load(f)["records"]), 3)
+        with open(os.path.join(self.dir, "snapshots", "articles", "index.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["months"], [{"month": "2026-11", "count": 3}])
+
+    def test_a_read_mark_lands_in_the_hub_copy_when_airtable_has_let_go(self):
+        os.makedirs(os.path.join(self.dir, "outbox", "pending"))
+        os.makedirs(os.path.join(self.dir, "snapshots", "articles"))
+        path = os.path.join(self.dir, "snapshots", "articles", "2026-08.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"records": [{"id": "recOld", "read": False}]}, f)
+
+        class Trimmed:                      # stands in for Airtable: it has neither record any more
+            def set_read(self, record_id, value):
+                return False
+        for i, rec in enumerate(["recOld", "recNowhere"]):
+            with open(os.path.join(self.dir, "outbox", "pending", "%d.json" % i), "w", encoding="utf-8") as f:
+                json.dump({"id": "o%d" % i, "target": "airtable", "match": {"id": rec}, "set": {"Read": True}}, f)
+        results, _ = outbox_apply.run(self.dir, self.sheet, Trimmed(), NOW)
+        self.assertEqual([r["result"] for r in results], ["applied", "row_missing"])
+        with open(path, encoding="utf-8") as f:
+            self.assertTrue(json.load(f)["records"][0]["read"])
 
 
 if __name__ == "__main__":

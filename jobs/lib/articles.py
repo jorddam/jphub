@@ -1,4 +1,4 @@
-"""The Airtable Reading Feed: the real table, and a file-backed stand-in for tests."""
+"""The Airtable Reading Feed: the real table, and the hub's own monthly files (also the stand-in for tests)."""
 import glob
 import json
 import os
@@ -44,7 +44,7 @@ class AirtableArticles:
     def __init__(self, token, base_id, table_id):
         self.token, self.base, self.table = token, base_id, table_id
 
-    def _call(self, method, url, body=None):
+    def _call(self, method, url, body=None, missing_ok=False):
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": "Bearer " + self.token, "Content-Type": "application/json",
@@ -53,13 +53,15 @@ class AirtableArticles:
             with urllib.request.urlopen(req, timeout=60) as res:
                 return json.loads(res.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
+            if missing_ok and e.code == 404:
+                return None
             # Airtable's error body says which permission or id is wrong; it holds no secret.
             raise SystemExit("Airtable answered %s: %s" % (e.code, e.read().decode("utf-8", "replace")[:400]))
 
     def set_read(self, record_id, value):
         url = "https://api.airtable.com/v0/%s/%s/%s" % (self.base, self.table, record_id)
-        self._call("PATCH", url, {"fields": {FIELDS["read"]: bool(value)}})
-        return True
+        # A record trimmed from Airtable answers 404; the caller then marks the hub's own copy.
+        return self._call("PATCH", url, {"fields": {FIELDS["read"]: bool(value)}}, missing_ok=True) is not None
 
     def list_since(self, iso_date):
         """Every record added on or after iso_date, as the hub's article rows."""

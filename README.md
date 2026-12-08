@@ -6,7 +6,7 @@ The data lives in a separate private repo; this repo holds code only.
 ```
 index.html, home.js     今日: everything in use, today's articles, notes, station lines
 library/                every media type from the library sheet, with status write-back
-articles/               the daily five
+articles/               the daily five, and every earlier article by month, with search
 notebook/               one place to read every note; opt-in AI
 settings/               tokens and manual sync
 lib/                    shared code: page helpers, data access, library model, notes, AI call
