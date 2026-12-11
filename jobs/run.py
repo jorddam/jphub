@@ -5,6 +5,8 @@
   python jobs/run.py steam    --data <data repo folder>
   python jobs/run.py publish  --data <data repo folder> --out <folder> [--gyokan <gyokan.json>]
                               (the encrypted read-only copy; the passphrase comes from VIEW_PASSPHRASE)
+  python jobs/run.py reader   --data <data repo folder> --out <checkout of its "reader" branch> [--plan]
+                              (reading copies of the daily five for Gyokan; --plan only counts what is missing)
 
 With --fixture the jobs use the JSON stand-in sheet in <data>/_sheet instead of
 Google, so the whole loop can run on a PC with no credentials.
@@ -52,11 +54,14 @@ def adapters(args):
 
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("job", choices=["snapshot", "outbox", "steam", "articles", "covers", "publish"])
+    p.add_argument("job", choices=["snapshot", "outbox", "steam", "articles", "covers", "publish", "reader"])
     p.add_argument("--data", required=True)
     p.add_argument("--fixture", action="store_true")
     p.add_argument("--limit", type=int, default=int(os.environ.get("COVERS_LIMIT") or 40))
-    p.add_argument("--out", help="publish: the folder that holds the encrypted copy")
+    p.add_argument("--out", help="publish: the folder that holds the encrypted copy; reader: the reader branch")
+    p.add_argument("--plan", action="store_true", help="reader: only say how many articles still need a copy")
+    p.add_argument("--days", type=int, default=int(os.environ.get("READER_DAYS") or 14), help="reader: how far back to look")
+    p.add_argument("--batch", type=int, default=int(os.environ.get("READER_BATCH") or 15), help="reader: most articles per run")
     p.add_argument("--gyokan", help="publish: Gyokan's sync file, if it should be included")
     args = p.parse_args(argv)
     now = now_iso()
@@ -66,6 +71,16 @@ def main(argv=None):
         if not args.out:
             raise SystemExit("publish needs --out")
         print(json.dumps(view_publish.run(args.data, args.out, os.environ.get("VIEW_PASSPHRASE", ""), gyokan=args.gyokan)))
+        return 0
+
+    if args.job == "reader":      # needs no credentials: it reads the snapshots and the articles' public pages
+        import reader_build
+        if not args.out:
+            raise SystemExit("reader needs --out")
+        if args.plan:
+            print(len(reader_build.plan(args.data, reader_build.load_index(args.out), now[:10], args.days)))
+            return 0
+        print(json.dumps(reader_build.run(args.data, args.out, now, days=args.days, batch=args.batch), ensure_ascii=False))
         return 0
 
     if args.job == "covers":      # needs no credentials: it reads the snapshots and public pages

@@ -1,0 +1,55 @@
+# Reading copies of the daily five for Gyokan. Fetches each new article (joining split pages) and saves it
+# as a one-article EPUB on the "reader" branch, which Gyokan's 記事 shelf reads. Nothing there is ever removed.
+name: reader
+on:
+  workflow_run:                # straight after the articles job has copied in the morning's five
+    workflows: [articles]
+    types: [completed]
+  schedule:
+    - cron: "52 15 * * *"      # and once more each day, for an article that was held back for another try
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: Most articles to build in this run
+        default: "15"
+
+concurrency:
+  group: reader
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5                       # main: the article snapshots
+      - uses: actions/checkout@v5
+        with: { repository: jorddam/jphub, path: .hub }
+      - uses: actions/checkout@v5                       # the reader branch: its list only, not every earlier copy
+        with:
+          ref: reader
+          path: .reader
+          filter: blob:none
+          sparse-checkout: index.json
+          sparse-checkout-cone-mode: false
+      - id: plan
+        run: echo "todo=$(python3 .hub/jobs/run.py reader --data . --out .reader --plan)" >> "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.todo != '0'
+        uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - if: steps.plan.outputs.todo != '0'
+        run: pip install --quiet "requests>=2.31,<3" "lxml>=5,<7" "trafilatura>=2.4,<3" "pillow>=10"
+      - if: steps.plan.outputs.todo != '0'
+        run: python3 .hub/jobs/run.py reader --data . --out .reader --batch "${{ inputs.batch || '15' }}"
+      - name: Commit
+        if: steps.plan.outputs.todo != '0'
+        working-directory: .reader
+        run: |
+          git config user.name "jphub jobs"
+          git config user.email "jobs@users.noreply.github.com"
+          git add --sparse -A
+          git diff --cached --quiet || git commit -m "reader $(date -u +%FT%TZ)"
+          git pull --rebase --autostash && git push
