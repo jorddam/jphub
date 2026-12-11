@@ -1,7 +1,8 @@
 import { h, $, clear, icon, topbar, setSync, ago, dayKey, SHIFT, local, setLocal, toast } from "./lib/core.js";
 import * as data from "./lib/data.js";
 import { TYPES, loadLibrary, inUse, statusLabel } from "./lib/library.js";
-import { loadArticles, articlesDue, fetchNewArticles, loadSteam, loadJournal, loadHiroicho, loadShelf } from "./lib/sources.js";
+import { loadArticles, articlesDue, fetchNewArticles, loadSteam } from "./lib/sources.js";
+import { loadNotes } from "./lib/notes.js";
 import { LINES, DEPOT, STATIONS, LAUNCH } from "./lib/stations.js";
 import { ICONS } from "./lib/icons.js";
 
@@ -64,7 +65,7 @@ function renderNow(lib, steam) {
   if (!box.children.length) box.append(h("p", { class: "empty", text: "いま進行中のものはありません。" }));
 }
 
-function renderToday(articles, journal, cards, shelf, checking) {
+function renderToday(articles, notes, checking) {
   const box = clear($("#today"));
   const read = articles.today.filter(a => a.read).length;
   // When today's five haven't arrived, say which day's these are instead of calling them today's.
@@ -75,80 +76,82 @@ function renderToday(articles, journal, cards, shelf, checking) {
     "今日の記事はまだ届いていません。"));
 
   box.append(panel("ノ", "ノート", "--n", "notebook/", "開く →",
-    journal.slice(0, 3).map(e => row({ href: "notebook/", title: e.work || "メモ",
-      sub: (e.note || e.type) + (e.reply ? "　↩ キュレーターの返事あり" : "") })),
+    notes.slice(0, 4).map(n => row({ href: `notebook/?n=${encodeURIComponent(n.id)}`, title: clip(n.head || "メモ", 40),
+      sub: join(n.src, n.work && n.work !== n.head ? n.work : null, clip(n.gloss, 60)) })),
     "まだメモがありません。"));
-
-  const today = dayKey();
-  const due = cards.filter(c => c.review?.next && c.review.next <= today).length;
-  const hiro = STATIONS.find(s => s.id === "hiroicho");
-  box.append(panel("拾", `拾い帳 · 復習 ${due}枚`, "--r", hiro.url, "Claudeで開く ↗",
-    cards.slice().sort((a, b) => (b.logged_on || "").localeCompare(a.logged_on || "")).slice(0, 3)
-      .map(c => row({ href: `notebook/?n=${encodeURIComponent(c.id)}`, title: c.headword, sub: join(c.reading, c.gloss) })),
-    "カードはまだありません。"));
-
-  box.append(panel("棚", "積読の棚 · 候補", "--h", STATIONS.find(s => s.id === "tsundoku").url, "Claudeで開く ↗",
-    shelf.picks.slice(0, 4).map(i => row({ href: `library/?q=${encodeURIComponent(i.title_ja)}`, title: i.title_ja,
-      sub: join({ manga: "マンガ", game: "ゲーム", book: "本", web: "ウェブ小説", video: "動画" }[i.kind], i.rec.hook) })),
-    "候補はまだありません。"));
 }
+const clip = (t, n) => { t = String(t || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
 
-// ---------- stations: pins, last-opened times, departure board ----------
+// ---------- route map: stops, pins, last-opened times, departure board ----------
 const isWindows = /Windows/i.test(navigator.userAgent || "");
 const byId = new Map(STATIONS.map(s => [s.id, s]));
 let pins = local("jphub.pins", []).filter(id => byId.has(id));
 let opened = local("jphub.opened", {});
+let editing = false;                  // ピンを編集: a press on a stop pins it instead of opening it
 
 const hrefFor = s => s.kind === "pc" ? (isWindows ? LAUNCH + encodeURIComponent(s.launch) : null) : s.url;
 const external = s => s.kind !== "hub";
 const openedToday = id => !!opened[id] && dayKey(opened[id]) === dayKey();
 const daysSince = id => opened[id] ? Math.floor((Date.now() - opened[id]) / 86400000) : Infinity;
 const colorOf = s => ({ "--c": `var(--${s.line.toLowerCase()})` });
-const roundel = s => h("span", { class: "rd" }, icon(ICONS[s.id] || ICONS.library));
+const onMap = s => !s.hidden && !s.in && s.line !== DEPOT;      // drawn as a stop on its line
+const visited = s => s.group ? s.group.some(openedToday) : openedToday(s.id);
+const roundel = s => h("span", { class: "rd" + (visited(s) ? " on" : "") }, icon(ICONS[s.id] || ICONS.library));
 const PIN = '<path class="head" d="M9 3h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 14v7"/>';
+const pinMark = () => h("span", { class: "pm", "aria-hidden": "true" }, icon(PIN));
+const meta = s => join(s.skill, s.level, s.note, s.kind === "pc" ? (isWindows ? "PC" : "Windowsで起動") : null);
 
-function tags(s) {
-  const t = [];
-  if (openedToday(s.id)) t.push(h("span", { class: "tag jp use", text: "今日 ✓" }));
-  if (s.skill) t.push(h("span", { class: "tag jp", text: s.skill }));
-  if (s.level) t.push(h("span", { class: "tag", text: s.level }));
-  if (s.note) t.push(h("span", { class: "tag jp", text: s.note }));
-  if (s.kind === "claude") t.push(h("span", { class: "tag", text: "Claude" }));
-  if (s.kind === "web") t.push(h("span", { class: "tag k-web", text: "Web" }));
-  if (s.kind === "pc") t.push(h("span", { class: "tag k-pc", text: "PC" }));
-  if (s.kind === "pc" && !isWindows) t.push(h("span", { class: "tag jp", text: "Windowsで起動" }));
-  return t;
-}
-function station(s) {
+// The one way a station becomes a link, on the map and in the drawers. While pins are being edited
+// the same element is a toggle button.
+function link(s, cls, kids) {
   const href = hrefFor(s);
-  const inner = [roundel(s), h("span", { class: "txt" },
-    h("span", { class: "nm", text: s.name }), h("span", { class: "en", text: s.en }),
-    h("span", { class: "bl", text: s.blurb }), h("span", { class: "tags" }, tags(s)))];
-  const link = href
-    ? h("a", { class: "stn", href, "data-id": s.id, target: external(s) ? "_blank" : null, rel: external(s) ? "noopener" : null },
-        inner, h("span", { class: "go", text: s.kind === "pc" ? "起動 ↗" : external(s) ? "開く ↗" : "開く →" }))
-    : h("div", { class: "stn off" }, inner);
+  if (!href) return h("span", { class: cls + " off", title: join(s.en, "Windowsで起動できます") }, kids);
   const on = pins.includes(s.id);
-  const pin = h("button", { type: "button", class: "pin", "data-pin": s.id, "aria-pressed": String(on),
-    "aria-label": `${s.name}を${on ? "ピン留めから外す" : "ピン留め"}` }, icon(PIN));
-  return h("li", { style: colorOf(s) }, link, pin);
+  return h("a", { class: cls + (on ? " pinned" : "") + (openedToday(s.id) ? " on" : ""), href, "data-id": s.id, title: join(s.en, s.blurb),
+    target: external(s) ? "_blank" : null, rel: external(s) ? "noopener" : null,
+    role: editing ? "button" : null, "aria-pressed": editing ? String(on) : null }, kids);
+}
+const nameOf = s => h("span", { class: "nm" }, s.name, external(s) && hrefFor(s) ? h("span", { class: "ext", "aria-hidden": "true", text: "↗" }) : null, pinMark());
+
+function stop(s) {
+  if (s.group) {
+    return h("li", { class: "stop grp", style: colorOf(s), title: join(s.en, s.blurb) },
+      h("span", { class: "sl" }, roundel(s), h("span", { class: "nm", text: s.name }), h("span", { class: "mt", text: meta(s) })),
+      h("ul", { class: "branch" }, s.group.map(id => byId.get(id)).filter(Boolean)
+        .map(c => h("li", {}, link(c, "br", [h("span", { text: c.short || c.name }), pinMark()])))));
+  }
+  return h("li", { class: "stop", style: colorOf(s) },
+    link(s, "sl", [roundel(s), nameOf(s), h("span", { class: "mt", text: meta(s) })]));
+}
+function line(mark, title, sub, color, list, cls) {
+  return h("section", { class: "ln" + (cls ? " " + cls : ""), style: { "--lc": color } },
+    h("header", { class: "lnh" }, h("span", { class: "lmark", text: mark }),
+      h("div", {}, h("h3", { text: title }), sub ? h("p", { text: sub }) : null)),
+    h("ol", { class: "stops" }, list.map(stop)));
+}
+function drawer(el, mark, title, sub, list) {
+  el.hidden = !list.length;
+  clear(el).append(
+    h("summary", {}, h("span", { class: "lmark", text: mark }),
+      h("span", { class: "dt" }, h("b", { text: title }), h("span", { text: sub })), h("span", { class: "chev", "aria-hidden": "true" })),
+    h("ul", { class: "shelf" }, list.map(s => h("li", { style: colorOf(s) },
+      link(s, "sh", [roundel(s), nameOf(s), h("span", { class: "mt", text: s.en })])))));
 }
 
 function departures() {
-  const now = new Date(), hour = now.getHours(), dow = new Date(now.getTime() - SHIFT).getDay();
+  const now = new Date(), hour = now.getHours();
   const out = [];
   const add = (id, why) => {
     const s = byId.get(id);
-    if (!s || !hrefFor(s) || openedToday(id) || out.some(o => o.s === s)) return;
+    if (!s || s.hidden || !hrefFor(s) || openedToday(id) || out.some(o => o.s === s)) return;
     out.push({ s, why });
   };
   add("articles", "今日の5本が届いています");
-  add("media-score", "今日の点数を見る");
-  add("hiroicho", "今日の復習");
   if (hour >= 19 || hour < 4) add("yobanashi", "夜の屋上が開いています");
-  if (dow === 1 || dow === 4) add("tsundoku", "月・木は棚の入れ替え日");
   if (daysSince("casefiles") >= 7) add("casefiles", "今週のケースファイル");
-  STATIONS.filter(s => s.line !== DEPOT && s.line !== "H")
+  // Then whatever has waited longest. A group offers one of its stations: the one opened last.
+  const current = g => g.group.map(id => byId.get(id)).filter(Boolean).sort((a, b) => (opened[b.id] || 0) - (opened[a.id] || 0))[0];
+  STATIONS.filter(s => onMap(s) && s.line !== "H").map(s => s.group ? current(s) : s).filter(Boolean)
     .map((s, i) => ({ s, i, t: opened[s.id] || 0 })).sort((a, b) => a.t - b.t || a.i - b.i)
     .forEach(({ s }) => {
       const d = daysSince(s.id);
@@ -162,30 +165,34 @@ function renderBoard() {
   const deps = departures();
   clear($("#blist")).append(...deps.map((d, i) => h("li", {}, h("a", { class: "dep", style: colorOf(d.s), href: hrefFor(d.s), "data-id": d.s.id,
     target: external(d.s) ? "_blank" : null, rel: external(d.s) ? "noopener" : null },
-    h("span", { class: "ord", text: ["先発", "次発", "次々発"][i] }), roundel(d.s),
+    h("span", { class: "ord", text: ["先発", "次発", "次々発"][i] }), h("span", { class: "rd" }, icon(ICONS[d.s.id] || ICONS.library)),
     h("span", { class: "txt" }, h("span", { class: "nm", text: d.s.name }), h("span", { class: "why", text: d.why })),
     h("span", { class: "go", text: external(d.s) ? "開く ↗" : "開く →" })))));
   $("#blist").hidden = !deps.length;
   $("#bempty").hidden = !!deps.length;
 }
 function renderStations() {
-  const pinned = $("#pinned");
-  pinned.hidden = !pins.length;
-  clear(pinned).append(h("header", { class: "lh", style: { "--c": "var(--ink)" } }, h("span", { class: "lmark", text: "★" }), h("div", {}, h("h2", { text: "ピン留め" }))),
-    h("ul", { class: "stations" }, pins.map(id => station(byId.get(id)))));
-  clear($("#map")).append(...LINES.map(L => {
-    const list = STATIONS.filter(s => s.line === L.id);
-    const done = list.filter(s => openedToday(s.id)).length;
-    return h("section", { class: "line", style: { "--c": `var(--${L.id.toLowerCase()})` } },
-      h("header", { class: "lh" }, h("span", { class: "lmark", text: L.id }),
-        h("div", {}, h("h2", { text: L.ja }), h("p", { text: L.sub + (L.id === "M" ? ` · 今日 ${done}/${list.length}` : "") }))),
-      h("ul", { class: "stations" }, list.flatMap(s => [s.sub ? h("li", { class: "sub", text: s.sub }) : null, station(s)])));
-  }));
-  const depot = STATIONS.filter(s => s.line === DEPOT);
-  clear($("#depot")).append(
-    h("summary", { class: "lh", style: { "--c": "var(--s)" } }, h("span", { class: "lmark", text: "S" }),
-      h("div", {}, h("h2", { text: "書庫" }), h("p", { text: `資料とリスト · ${depot.length}件` })), h("span", { class: "chev", text: "開く ▾" })),
-    h("ul", { class: "stations", style: { "--c": "var(--s)" } }, depot.map(station)));
+  $("#mapwrap").classList.toggle("editing", editing);
+  $("#pinhint").hidden = !editing;
+  const btn = $("#pinedit");
+  btn.textContent = editing ? "完了" : "ピンを編集";
+  btn.setAttribute("aria-pressed", String(editing));
+
+  const map = clear($("#map"));
+  const lists = LINES.map(L => STATIONS.filter(s => s.line === L.id && onMap(s)));
+  // Every line shares one set of columns, so stops sit under each other: three wide, four when a line needs it.
+  map.style.setProperty("--cols", String(Math.min(4, Math.max(3, pins.length, ...lists.map(l => l.length)))));
+  if (pins.length) map.append(line("★", "ピン留め", null, "var(--ink)", pins.map(id => byId.get(id)), "pins"));
+  for (const [i, L] of LINES.entries()) {
+    const list = lists[i];
+    if (!list.length) continue;
+    const done = list.filter(visited).length;
+    map.append(line(L.id, L.ja, L.sub + (L.id === "M" ? ` · 今日 ${done}/${list.length}` : ""), `var(--${L.id.toLowerCase()})`, list));
+  }
+  const depot = STATIONS.filter(s => s.line === DEPOT && !s.hidden);
+  const resting = STATIONS.filter(s => s.hidden);
+  drawer($("#depot"), "S", "書庫", `資料とリスト · ${depot.length}件`, depot);
+  drawer($("#resting"), "休", "休止中", `いまは使っていない駅 · ${resting.length}件`, resting);
   renderBoard();
 }
 
@@ -205,25 +212,33 @@ function mergeState(remote, mineWins) {
   return { pins: mineWins ? pins : (r.pins || pins), opened: merged, updatedAt: Date.now() };
 }
 document.addEventListener("click", e => {
-  const pin = e.target.closest("button.pin");
-  if (pin) {
-    const id = pin.dataset.pin;
-    pins = pins.includes(id) ? pins.filter(x => x !== id) : [...pins, id];
-    saveState();
+  if (e.target.closest("#pinedit")) {
+    editing = !editing;
     renderStations();
     return;
   }
   const a = e.target.closest("a[data-id]");
-  if (a) setTimeout(() => { opened = { ...opened, [a.dataset.id]: Date.now() }; saveState(); renderStations(); }, 0);
+  if (!a) return;
+  const id = a.dataset.id;
+  if (editing && a.closest("#mapwrap")) {
+    e.preventDefault();
+    pins = pins.includes(id) ? pins.filter(x => x !== id) : [...pins, id];
+    saveState();
+    renderStations();
+    $(`#mapwrap a[data-id="${CSS.escape(id)}"]`)?.focus();
+    return;
+  }
+  setTimeout(() => { opened = { ...opened, [id]: Date.now() }; saveState(); renderStations(); }, 0);
 });
 
 // ---------- load ----------
 async function load() {
   setSync("busy", "読み込み中…");
   try {
-    const [lib, steam, articles, journal, cards, shelf, hub] = await Promise.all([
-      loadLibrary(), loadSteam(), loadArticles(), loadJournal(), loadHiroicho(), loadShelf(),
+    const [lib, steam, articles, notebook, hub] = await Promise.all([
+      loadLibrary(), loadSteam(), loadArticles(), loadNotes().catch(() => ({ notes: [] })),
       data.read("state/hub.json").catch(() => ({}))]);
+    const notes = notebook.notes;
     if (hub.data) {
       const m = mergeState(hub.data, false);
       pins = (m.pins || []).filter(id => byId.has(id));
@@ -232,15 +247,15 @@ async function load() {
       setLocal("jphub.opened", opened);
     }
     renderNow(lib, steam);
-    renderToday(articles, journal, cards, shelf);
+    renderToday(articles, notes);
     renderStations();
     // Today's five should be here by now and aren't: ask for them, and show them when they land.
     if (!asking && articlesDue(articles)) {
       asking = true;
-      renderToday(articles, journal, cards, shelf, true);
+      renderToday(articles, notes, true);
       fetchNewArticles(articles).catch(() => null).then(next => {
         asking = false;
-        renderToday(next || articles, journal, cards, shelf);
+        renderToday(next || articles, notes);
         if (next) toast("新しい記事が届きました");
       });
     }

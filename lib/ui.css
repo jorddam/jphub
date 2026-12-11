@@ -94,39 +94,81 @@ a.rowi:hover, button.rowi:hover { background: var(--hover); }
 .dep .go { color: var(--board-dim); font-family: var(--label); font-size: 13px; }
 .bempty { margin: 0; padding: 14px 16px; color: var(--board-dim); font-size: 14px; }
 
-/* lines and stations */
-.map { display: grid; gap: 20px; grid-template-columns: 1fr; align-items: start; }
-@media (min-width: 880px) { .map { grid-template-columns: 1fr 1fr; } }
-.line { background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; }
-.lh { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-top: 6px solid var(--c); border-bottom: 1px solid var(--rule); }
-.lh h2 { margin: 0; font-size: 19px; font-weight: 900; }
-.lh p { margin: 0; font-size: 13px; color: var(--muted); }
-.lh .lmark { width: 38px; height: 38px; font-family: var(--label); font-size: 22px; color: #fff; }
-.stations { position: relative; list-style: none; margin: 0; padding: 8px 0; }
-.stations::before { content: ""; position: absolute; left: 33px; top: 34px; bottom: 34px; width: 6px; border-radius: 3px; background: var(--c); }
-.stations li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.stations li.sub { display: block; padding: 12px 16px 2px 72px; font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: 0.04em; }
-.stn { display: grid; grid-template-columns: 44px 1fr auto; gap: 0 14px; align-items: start; padding: 10px 4px 10px 14px; text-decoration: none; color: var(--ink); }
-a.stn:hover { background: var(--hover); }
+/* route map: one card, one row per line, stops left to right along the line */
+.maphead { display: flex; align-items: baseline; gap: 12px; margin: 4px 0 -8px; }
+.maphead .sectitle { margin: 0; flex: 1; }
+.maphead .linkbtn { font-size: 13px; padding: 4px 0; }
+.mapwrap { display: grid; gap: 10px; }
+.netmap { background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; }
+.ln { display: grid; grid-template-columns: 252px minmax(0, 1fr); align-items: start; padding: 18px 16px 14px; border-top: 1px solid var(--rule); }
+.ln:first-child { border-top: 0; }
+.lnh { display: flex; align-items: center; gap: 12px; min-height: 44px; padding-right: 16px; }
+.lnh h3 { margin: 0; font-size: 17px; font-weight: 900; line-height: 1.3; }
+.lnh p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; text-wrap: balance; word-break: auto-phrase; }
+.lnh .lmark { background: var(--lc); color: #fff; font-family: var(--label); font-size: 20px; }
+.ln.pins .lmark { color: #0b0d0f; font-size: 16px; }
+.ln.pins .stop::before { display: none; }      /* pinned stops come from different lines: no track between them */
+.stops { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); row-gap: 16px; }
+.stop { position: relative; min-width: 0; padding-right: 14px; }
+.stop:not(:last-child)::before { content: ""; position: absolute; left: 22px; top: 19px; width: 100%; height: 6px; background: var(--lc); }
+.sl { display: grid; justify-items: start; gap: 1px; text-decoration: none; color: var(--ink); border-radius: 10px; }
 .rd { position: relative; z-index: 1; width: 44px; height: 44px; border-radius: 50%; border: 4px solid var(--c); background: var(--panel);
   display: grid; place-content: center; color: var(--ink); flex: none; }
 .rd svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.rd.on { background: var(--c); color: #0b0d0f; }
+.stop .rd { margin-bottom: 7px; }
 .txt { display: grid; gap: 2px; min-width: 0; padding-top: 1px; }
 .nm { font-size: 17px; font-weight: 700; line-height: 1.3; }
+.stop .nm { font-size: 15px; overflow-wrap: anywhere; }
+.mt { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.ext { font-family: var(--label); font-weight: 500; font-size: 12px; color: var(--faint); margin-left: 4px; }
 .en { font-family: var(--label); font-weight: 500; font-size: 13px; color: var(--muted); letter-spacing: 0.02em; }
-.bl { font-size: 13px; opacity: 0.86; }
-.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .go { align-self: center; font-family: var(--label); font-weight: 600; font-size: 13px; color: var(--muted); white-space: nowrap; }
-a.stn:hover .go { color: var(--c); }
-.stn.off .nm, .stn.off .bl { opacity: 0.55; }
-.pin { width: 40px; height: 40px; margin-right: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--faint); display: grid; place-items: center; cursor: pointer; }
-.pin:hover { background: var(--hover); color: var(--ink); }
-.pin svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
-.pin[aria-pressed="true"] { color: var(--ink); }
-.pin[aria-pressed="true"] .head { fill: currentColor; }
-details.line > summary { list-style: none; cursor: pointer; }
-details.line > summary::-webkit-details-marker { display: none; }
-details.line > summary .chev { margin-left: auto; color: var(--muted); font-size: 13px; }
+a.sl:hover .rd { background: var(--hover); }
+a.sl:hover .rd.on { background: var(--c); }
+a.sl:hover .nm, a.br:hover, a.sh:hover .nm { text-decoration: underline; text-decoration-color: var(--c); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+a.sl:focus-visible, a.br:focus-visible, a.sh:focus-visible { outline: 2px solid var(--c); outline-offset: 3px; }
+.sl.off, .sh.off, .br.off { opacity: 0.55; }
+/* a stop that opens several stations: they hang under it as small stops */
+.branch { list-style: none; margin: 6px 0 0; padding: 0; display: grid; }
+.br { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 2px 0; text-decoration: none; color: var(--ink); font-size: 14px; font-weight: 500; border-radius: 6px; }
+.br::before { content: ""; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%; border: 3px solid var(--c); flex: none; margin-left: 16px; }
+.br.on::before { background: var(--c); }
+/* pins are edited in a mode of their own, so the map stays plain the rest of the time */
+.pm { display: none; vertical-align: -3px; margin-left: 6px; color: var(--faint); }
+.pm svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.editing .pm { display: inline-block; }
+.editing .pinned .pm { color: var(--ink); }
+.editing .pinned .pm .head { fill: currentColor; }
+.editing a[data-id] { cursor: pointer; }
+.editing a[data-id]:hover .pm { color: var(--ink); }
+.mapwrap .hint { margin: 0; }
+/* closed drawers under the map: the reference lists, and the stations that are resting */
+.drawer { background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; }
+.drawer > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
+.drawer > summary::-webkit-details-marker { display: none; }
+.drawer > summary:hover { background: var(--hover); }
+.drawer .lmark { width: 28px; height: 28px; border-radius: 8px; font-size: 14px; background: var(--s); color: #fff; }
+.dt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; flex: 1; min-width: 0; }
+.dt b { font-size: 15px; font-weight: 700; }
+.dt span { font-size: 12.5px; color: var(--muted); }
+.chev::after { content: "開く ▾"; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.drawer[open] .chev::after { content: "閉じる ▴"; }
+.shelf { list-style: none; margin: 0; padding: 6px 8px 10px; border-top: 1px solid var(--rule); display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 0 8px; }
+.sh { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0 10px; align-items: center; padding: 8px; border-radius: 10px; text-decoration: none; color: var(--ink); }
+a.sh:hover { background: var(--hover); }
+.sh .rd { grid-row: span 2; width: 32px; height: 32px; border-width: 3px; background: var(--panel); color: var(--ink); }
+.sh .rd svg { width: 16px; height: 16px; }
+.sh .nm { font-size: 14.5px; }
+.sh .mt { font-family: var(--label); font-size: 12.5px; }
+@media (max-width: 720px) {
+  .ln { grid-template-columns: 1fr; row-gap: 12px; padding: 14px 14px 12px; }
+  .lnh { min-height: 0; padding-right: 0; }
+  .stops { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stop { padding-right: 8px; }
+  .stop.grp { grid-column: span 2; }
+  .stop .nm { font-size: 14px; }
+}
 
 /* library */
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
@@ -185,10 +227,9 @@ details.line > summary .chev { margin-left: auto; color: var(--muted); font-size
 
 @media (max-width: 480px) {
   .top h1 { font-size: 20px; }
-  .stn .go, .dep .go { display: none; }
-  .stn { grid-template-columns: 44px 1fr; }
+  .dep .go { display: none; }
   .dep { grid-template-columns: 40px 36px minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  a.stn, .dep, .pin, .rowi, .work, .chip { transition: background-color 120ms ease; }
+  .dep, .rowi, .work, .chip, .sh, .rd, .drawer > summary { transition: background-color 120ms ease; }
 }
