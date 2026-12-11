@@ -191,7 +191,7 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
                 idx["trying"][key] = t
                 done["waiting"] += 1
         log(json.dumps({"id": aid, "source": entry["source"], "ok": bool(art), "pages": rep.get("pages"), "pictures": rep.get("pictures"),
-                        "partial": rep.get("partial"), "why": why}, ensure_ascii=False))
+                        "partial": rep.get("partial"), "why": why, "diag": rep.get("diag")}, ensure_ascii=False))
     idx["articles"].sort(key=lambda a: (a.get("date") or "", a.get("id") or ""), reverse=True)
     idx["v"], idx["at"] = 1, now
     _write(os.path.join(out_dir, INDEX), idx)

@@ -139,6 +139,34 @@ def jp_chars(text):
     return len(JP.findall(text or ""))
 
 
+def diagnose(raw, url):
+    """Counts that say why a page gave no text (never the text itself)."""
+    out = {"bytes": len(raw)}
+    try:
+        raw.decode("utf-8")
+        out["utf8"] = True
+    except UnicodeDecodeError:
+        out["utf8"] = False
+    m = re.search(rb"charset=[\"']?([\w-]+)", raw[:20000], re.I)
+    out["charset"] = m.group(1).decode("ascii", "ignore") if m else None
+    try:
+        doc = lhtml.fromstring(raw)
+        out["p"] = len(doc.findall(".//p"))
+        out["jp_all"] = jp_chars(doc.text_content())
+        out["article_tags"] = len(doc.findall(".//article"))
+        out["figures"] = len(doc.findall(".//figure"))
+        plain = trafilatura.extract(raw, url=url, favor_recall=True) or ""
+        out["jp_plain"] = jp_chars(plain)
+        capt = trafilatura.extract(with_captions(lhtml.fromstring(raw)), url=url, favor_recall=True) or ""
+        out["jp_after_captions"] = jp_chars(capt)
+        xml = trafilatura.extract(raw, url=url, output_format="xml", include_images=True, with_metadata=True,
+                                  favor_recall=True, deduplicate=False) or ""
+        out["jp_xml"] = jp_chars(xml)
+    except Exception as e:
+        out["error"] = type(e).__name__
+    return out
+
+
 class Pictures:
     """Downloads the pictures of one article, shrinks them, and names them for the book."""
 
@@ -271,7 +299,7 @@ def build(item, fetch):
     if fuller:
         s2, raw2 = fetch(fuller, referer=url)
         if raw2:
-            url, doc = fuller, lhtml.fromstring(raw2)
+            url, raw, doc = fuller, raw2, lhtml.fromstring(raw2)
         else:
             rep["problems"].append("read-the-rest view: %s" % s2)
 
@@ -279,6 +307,8 @@ def build(item, fetch):
     while True:
         gated = bool(GATE.search(doc.text_content() or ""))
         root = extract(with_captions(doc), cur)
+        if page == 1 and (root is None or not jp_chars("".join(root.itertext()))):
+            rep["diag"] = diagnose(raw, cur)
         if root is None:
             rep["problems"].append("page %d: no article text found" % page)
             rep["pages"].append(0)
