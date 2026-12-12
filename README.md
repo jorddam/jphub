@@ -10,7 +10,7 @@ articles/               the daily five, and every earlier article by month, with
 notebook/               one place to read every note; opt-in AI
 settings/               tokens and manual sync
 lib/                    shared code: page helpers, data access, library model, notes, AI call
-jobs/                   Python jobs run by GitHub Actions (snapshot, outbox, steam, articles, publish) + tests
+jobs/                   Python jobs run by GitHub Actions (snapshot, outbox, steam, articles, reader, publish) + tests
 deploy/data-repo/       workflow files to copy into the private data repo
 tools/                  local dev server and sample-data builder
 ```
@@ -35,6 +35,13 @@ A device that only needs to look opens the hub with a passphrase instead of a to
 the data with that passphrase and puts the encrypted files on a public Pages site next to the hub; the hub
 decrypts them on the device and hides everything that writes. The format is described in `lib/view.js` and
 `jobs/view_publish.py`.
+
+## Reading the daily five in Gyokan
+
+The `reader` job saves a reading copy of each new article (split pages joined, pictures shrunk) as a one-article EPUB
+on the data repo's `reader` branch, with a list in `index.json`. Gyokan's 記事 shelf reads that branch directly.
+The copies stay in the private repo: the branch is never part of the encrypted read-only copy, and nothing on it is removed.
+An article that cannot be fetched (a bot check, a refusal, a login wall with only a teaser) is listed as a link to the original site.
 
 ## Rules this code keeps
 

@@ -1,0 +1,198 @@
+"""Prepare the daily five for reading inside Gyokan.
+
+For each recent article in snapshots/articles/ that has no reading copy yet, fetch it (joining the
+pages of a split article), and save it as a small one-article EPUB that Gyokan imports with the same
+code it uses for books. The copies live on their own branch of the private data repo ("reader"),
+so the main branch stays small and the read-only copy the view job publishes never includes them.
+
+    <out>/index.json                 every article on the shelf, newest first
+    <out>/<YYYY-MM>/<id>.epub        one article
+
+Nothing is ever removed here: the shelf keeps an article until it is taken off in Gyokan.
+
+An article that cannot be fetched (a bot check, a refusal, nothing but a login wall) is tried on three
+runs and then listed without a file, so the shelf still shows it and opens the original site instead.
+index.json and the job's output hold titles, links and counts only; article text is only in the EPUBs.
+"""
+import datetime
+import glob
+import hashlib
+import json
+import os
+import re
+import uuid
+import zipfile
+from html import escape
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+INDEX = "index.json"
+TRIES = 3                   # runs an article is tried on before it is listed as link-only
+THIN = 600                  # a login-walled article with less free text than this is not worth a copy
+
+
+def _read(path, fallback):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return fallback
+
+
+def _write(path, idx):
+    """One article per line: small, and a day's change reads as a day's change."""
+    one = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":"))  # noqa: E731
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write('{"v":%d,"at":%s,"trying":%s,"articles":[\n' % (idx.get("v", 1), one(idx.get("at")), one(idx.get("trying") or {})))
+        f.write(",\n".join(one(a) for a in idx["articles"]))
+        f.write("\n]}\n")
+
+
+def load_index(out_dir):
+    idx = _read(os.path.join(out_dir, INDEX), None)
+    if not isinstance(idx, dict) or not isinstance(idx.get("articles"), list):
+        idx = {"v": 1, "articles": [], "trying": {}}
+    idx.setdefault("trying", {})
+    return idx
+
+
+def url_key(url):
+    """The same article reached by two spellings of its address counts once."""
+    u = urlsplit((url or "").strip())
+    query = urlencode(sorted((k, v) for k, v in parse_qsl(u.query, keep_blank_values=True)
+                             if not k.lower().startswith("utm_") and k.lower() not in ("fbclid", "gclid", "ref")))
+    host = u.netloc.lower()
+    host = host[4:] if host.startswith("www.") else host
+    return urlunsplit(("", host, u.path.rstrip("/") or "/", query, ""))
+
+
+def article_id(rec):
+    rid = re.sub(r"[^A-Za-z0-9]", "", str(rec.get("id") or ""))
+    return "art-" + (rid or hashlib.sha1(url_key(rec.get("url")).encode("utf-8")).hexdigest()[:16])
+
+
+def recent_records(data_dir, since):
+    """Every snapshot record added on or after `since` (YYYY-MM-DD), newest first."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(data_dir, "snapshots", "articles", "*.json")), reverse=True):
+        month = os.path.basename(path)[:-5]
+        if month == "index" or month < since[:7]:
+            continue
+        for rec in (_read(path, {}) or {}).get("records") or []:
+            if isinstance(rec, dict) and (rec.get("added") or "")[:10] >= since and rec.get("url"):
+                out.append(rec)
+    out.sort(key=lambda r: r.get("added") or "", reverse=True)
+    return out
+
+
+def plan(data_dir, idx, today, days):
+    """The records that still need a reading copy, newest first. One per article address."""
+    since = (datetime.date.fromisoformat(today) - datetime.timedelta(days=days)).isoformat()
+    have_id = {a.get("id") for a in idx["articles"]}
+    have_url = {url_key(a.get("url")) for a in idx["articles"]}
+    todo = []
+    for rec in recent_records(data_dir, since):
+        key = url_key(rec["url"])
+        if article_id(rec) in have_id or key in have_url:
+            continue
+        have_url.add(key)       # the archive now and then lists one article twice
+        todo.append(rec)
+    return todo
+
+
+# ---------- the one-article book ----------
+XHTML = ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" '
+         'xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja" lang="ja">\n<head><meta charset="utf-8"/>'
+         "<title>{title}</title></head>\n<body>\n{body}</body>\n</html>\n")
+
+
+def write_epub(path, aid, art, now):
+    """Deterministic for the same article, so a rebuilt copy that did not change commits nothing."""
+    title, images = art["title"], art.get("images") or {}
+    uid = "urn:uuid:" + str(uuid.UUID(hashlib.md5(aid.encode("utf-8")).hexdigest()))
+    manifest = ['<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+                '<item id="a1" href="a1.xhtml" media-type="application/xhtml+xml"/>']
+    for j, name in enumerate(sorted(images), 1):
+        manifest.append('<item id="i%d" href="%s" media-type="image/jpeg"/>' % (j, name))
+    opf = ('<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" '
+           'unique-identifier="uid" xml:lang="ja">\n<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+           '<dc:identifier id="uid">%s</dc:identifier>\n<dc:title>%s</dc:title>\n<dc:creator>%s</dc:creator>\n'
+           '<dc:language>ja</dc:language>\n<meta property="dcterms:modified">%s</meta>\n</metadata>\n<manifest>\n%s\n'
+           '</manifest>\n<spine page-progression-direction="ltr">\n<itemref idref="a1"/>\n</spine>\n</package>\n'
+           % (uid, escape(title, quote=False), escape(art.get("source") or "", quote=False), now, "\n".join(manifest)))
+    nav = XHTML.format(title="目次", body='<nav epub:type="toc"><h1>目次</h1><ol>\n<li><a href="a1.xhtml">%s</a></li>\n</ol></nav>\n'
+                       % escape(title, quote=False))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    stamp = (2026, 1, 1, 0, 0, 0)
+    with zipfile.ZipFile(path, "w") as z:
+        def put(name, data, how):
+            info = zipfile.ZipInfo(name, date_time=stamp)
+            info.compress_type = how
+            z.writestr(info, data)
+        put("mimetype", "application/epub+zip", zipfile.ZIP_STORED)
+        put("META-INF/container.xml",
+            '<?xml version="1.0"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">\n'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>\n</container>\n',
+            zipfile.ZIP_DEFLATED)
+        put("OEBPS/content.opf", opf, zipfile.ZIP_DEFLATED)
+        put("OEBPS/nav.xhtml", nav, zipfile.ZIP_DEFLATED)
+        put("OEBPS/a1.xhtml", XHTML.format(title=escape(title, quote=False), body=art["xhtml"]), zipfile.ZIP_DEFLATED)
+        for name in sorted(images):
+            put("OEBPS/" + name, images[name], zipfile.ZIP_STORED)
+
+
+def _entry(rec, aid):
+    return {"id": aid, "rec": rec.get("id"), "date": (rec.get("added") or "")[:10], "title": rec.get("jp") or rec.get("en") or rec["url"],
+            "source": rec.get("source") or urlsplit(rec["url"]).netloc, "author": rec.get("author") or "", "url": rec["url"]}
+
+
+def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=print):
+    """Build up to `batch` missing copies. `fetch` and `build` are replaced in tests."""
+    idx = load_index(out_dir)
+    todo = plan(data_dir, idx, now[:10], days)
+    done = {"built": 0, "linkOnly": 0, "waiting": 0, "left": max(0, len(todo) - batch)}
+    if not todo:
+        return done
+    if build is None:
+        from lib import reader_page
+        build = reader_page.build
+        fetch = fetch or reader_page.Web().fetch
+    for rec in todo[:batch]:
+        aid, key = article_id(rec), str(rec.get("id") or url_key(rec["url"]))
+        try:
+            art, rep = build({"url": rec["url"], "title": rec.get("jp") or "", "source": rec.get("source") or "",
+                              "author": rec.get("author") or ""}, fetch)
+        except Exception as e:      # one odd page must not stop the rest of the batch
+            art, rep = None, {"pages": [], "pictures": 0, "partial": False, "problems": ["error: " + type(e).__name__]}
+        why = "; ".join(str(p) for p in rep.get("problems") or [])
+        if art and rep.get("partial") and rep.get("chars", 0) < THIN:
+            art, why = None, "members only"
+        elif art and rep.get("chars", 0) < 200:
+            art, why = None, why or "no article text found"
+        entry = _entry(rec, aid)
+        if art:
+            rel = "%s/%s.epub" % (entry["date"][:7] or "undated", aid)
+            path = os.path.join(out_dir, rel)
+            write_epub(path, aid, art, now)
+            entry.update({"file": rel, "bytes": os.path.getsize(path), "chars": rep.get("chars", 0), "pages": len(rep.get("pages") or []),
+                          "pics": rep.get("pictures", 0), "partial": bool(rep.get("partial")), "built": now})
+            idx["articles"].append(entry)
+            idx["trying"].pop(key, None)
+            done["built"] += 1
+        else:
+            t = idx["trying"].get(key) or {"n": 0}
+            t = {"n": t["n"] + 1, "why": why or "nothing fetched", "last": now}
+            if t["n"] >= TRIES:
+                entry.update({"file": None, "why": t["why"], "built": now})
+                idx["articles"].append(entry)
+                idx["trying"].pop(key, None)
+                done["linkOnly"] += 1
+            else:
+                idx["trying"][key] = t
+                done["waiting"] += 1
+        log(json.dumps({"id": aid, "source": entry["source"], "ok": bool(art), "pages": rep.get("pages"), "pictures": rep.get("pictures"),
+                        "partial": rep.get("partial"), "why": why, "diag": rep.get("diag")}, ensure_ascii=False))
+    idx["articles"].sort(key=lambda a: (a.get("date") or "", a.get("id") or ""), reverse=True)
+    idx["v"], idx["at"] = 1, now
+    _write(os.path.join(out_dir, INDEX), idx)
+    return done
