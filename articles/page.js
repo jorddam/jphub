@@ -67,6 +67,49 @@ function card(a) {
           onclick: () => setRead(a, !a.read) })));
 }
 
+// ランダムに一本: draws one article from the whole history and shows its card first on the page, to read about it before
+// opening it. The draw picks a month by how many articles it holds, then one article in it, and reads only that month's file.
+// Pressing again draws another.
+const drawn = new Map();      // month -> records read only for a draw; they are not added to the list below
+let lucky = null;             // the article drawn last: its card is shown first
+let drawing = false;
+const monthOfRec = r => (r.added || "").slice(0, 7);
+const hasLink = r => /^https?:\/\//i.test(r.url || "");
+async function recordsOf(month, fresh) {
+  if (older.has(month)) return older.get(month);
+  if ((feed.months || []).includes(month)) return feed.records.filter(r => monthOfRec(r) === month);
+  if (fresh || !drawn.has(month)) drawn.set(month, await loadArticleMonth(month));
+  return drawn.get(month);
+}
+async function drawLucky() {
+  if (drawing) return;
+  drawing = true;
+  const btn = $("#lucky");
+  btn.disabled = true;
+  let pick = null, failed = false;
+  try {
+    // Every month on record; before the list of months has arrived, the months already on the page.
+    const pool = (months.length ? months : (feed.months || []).map(month => ({ month, count: feed.records.filter(r => monthOfRec(r) === month).length })))
+      .filter(m => m.count > 0);
+    for (let tries = 0; tries < 6 && !pick && pool.length; tries++) {
+      let n = Math.random() * pool.reduce((s, m) => s + m.count, 0);
+      const m = pool.find(x => (n -= x.count) < 0) || pool[pool.length - 1];
+      const list = (await recordsOf(m.month)).filter(r => hasLink(r) && r.id !== lucky?.id);
+      if (list.length) pick = list[Math.floor(Math.random() * list.length)];
+    }
+  } catch (e) {
+    console.error(e);
+    failed = true;
+  }
+  drawing = false;
+  btn.disabled = false;
+  if (!pick) return toast(failed ? "読み込めませんでした。少ししてからもう一度。" : "記事がまだありません。");
+  lucky = pick;
+  render();
+  $("#top").scrollIntoView({ block: "start" });
+}
+$("#lucky").addEventListener("click", drawLucky);
+
 async function openMonth(month) {
   older.set(month, await loadArticleMonth(month));
 }
@@ -105,6 +148,12 @@ function render() {
   const shown = records.filter(r => state.filter === "all" || !r.read);
   $("#count").textContent = feed.at ? `取得 ${ago(feed.at)}` : "";
   const days = clear($("#days"));
+  if (lucky) {
+    days.append(h("section", { class: "luckyone" },
+      h("div", { class: "luckyh" }, h("h2", { class: "dayh", text: "ランダムの一本" }),
+        h("button", { class: "linkish", type: "button", text: "閉じる", onclick: () => { lucky = null; render(); } })),
+      h("div", { class: "arts" }, card(all.find(r => r.id === lucky.id) || withPending([lucky])[0]))));
+  }
   if (!shown.length) days.append(h("p", { class: "empty", text: q ? "見つかりませんでした。" : records.length ? "未読はありません。" : "記事がまだありません。" }));
   const byDay = new Map();
   for (const r of shown) { const d = (r.added || "").slice(0, 10); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(r); }
@@ -137,6 +186,8 @@ async function load() {
     months = await loadArticleMonths().catch(() => months);
     // Months already opened are read again, so a read mark shows there too.
     await Promise.all([...older.keys()].map(m => openMonth(m).catch(() => null)));
+    // The article drawn at random is read again too, wherever its month is kept, so a read mark shows on its card.
+    if (lucky) lucky = (await recordsOf(monthOfRec(lucky), true).catch(() => [])).find(r => r.id === lucky.id) || lucky;
     render();
     showSync();
   } catch (e) {
