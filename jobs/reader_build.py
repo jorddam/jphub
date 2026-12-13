@@ -40,6 +40,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 INDEX = "index.json"
 TRIES = 3                   # runs an article is tried on before it is listed as link-only
+EXTRACT = 2                 # raise when the fetching or extracting changes: every copy is then fetched again, a batch at a time
+                            # (2: a picture's caption is kept as a paragraph, so no page of an article loses its captions)
 THIN_PER_MIN = 150          # characters per minute of the archive's length label; a copy with fewer is missing most of the article
 THIN = 600                  # a login-walled article with less free text than this is not worth a copy
 
@@ -174,6 +176,12 @@ def _doc_text(doc):
     return json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n"
 
 
+def redo(idx):
+    """Listed articles whose copy was extracted the old way, newest first: they are fetched again."""
+    return [a for a in idx["articles"] if a.get("x") != EXTRACT and a.get("url")
+            and (a.get("file") or a.get("why") == "shorter than its length label")]
+
+
 def stale(idx):
     """How many listed copies were made by an older set of tidying rules (or by none)."""
     import reader_clean
@@ -250,8 +258,9 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
     raw=<folder> (with text): keep the copy as extracted there and make the tidied copy in out_dir from it."""
     idx = load_index(out_dir)
     todo = plan(data_dir, idx, now[:10], days)
+    again = redo(idx) if text and raw else []
     done = {"built": 0, "linkOnly": 0, "waiting": 0, "left": max(0, len(todo) - batch)}
-    if not todo:
+    if not todo and not again:
         if text and raw and stale(idx):
             done["tidied"] = refresh(data_dir, out_dir, raw, idx, log)
             idx["v"], idx["at"] = 1, now
@@ -283,6 +292,8 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
                 write_epub(path, aid, art, now)
             entry.update({"file": rel, "bytes": os.path.getsize(path), "chars": rep.get("chars", 0), "pages": len(rep.get("pages") or []),
                           "pics": rep.get("pictures", 0), "partial": bool(rep.get("partial")), "built": now})
+            if text:
+                entry["x"] = EXTRACT
             idx["articles"].append(entry)
             idx["trying"].pop(key, None)
             done["built"] += 1
@@ -299,6 +310,27 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
                 done["waiting"] += 1
         log(json.dumps({"id": aid, "source": entry["source"], "ok": bool(art), "pages": rep.get("pages"), "pictures": rep.get("pictures"),
                         "partial": rep.get("partial"), "why": why, "diag": rep.get("diag")}, ensure_ascii=False))
+    # Copies extracted the old way are fetched again with what is left of the batch. If the page cannot be had
+    # this time, the copy there is stays as it is.
+    room = max(0, batch - len(todo[:batch]))
+    done["again"] = {"better": 0, "kept": 0, "left": max(0, len(again) - room)}
+    for a in again[:room]:
+        try:
+            art, rep = build({"url": a["url"], "title": a.get("title") or "", "source": a.get("source") or "", "author": a.get("author") or ""}, fetch)
+        except Exception as e:
+            art, rep = None, {"pages": [], "partial": False, "problems": ["error: " + type(e).__name__]}
+        a["x"] = EXTRACT
+        if art and rep.get("chars", 0) >= 200 and not (rep.get("partial") and rep.get("chars", 0) < THIN):
+            rel = "%s/%s.json" % ((a.get("date") or "")[:7] or "undated", a["id"])
+            write_text(os.path.join(raw, rel), a["id"], art, a, rep.get("chars", 0), rep.get("partial"))
+            a.update({"file": rel, "chars": rep.get("chars", 0), "pages": len(rep.get("pages") or []), "partial": bool(rep.get("partial")), "built": now})
+            a.pop("why", None)
+            a.pop("clean", None)
+            done["again"]["better"] += 1
+        else:
+            done["again"]["kept"] += 1
+        log(json.dumps({"id": a["id"], "source": a.get("source"), "again": True, "ok": bool(art), "pages": rep.get("pages"),
+                        "why": "; ".join(str(p) for p in rep.get("problems") or [])}, ensure_ascii=False))
     if text and raw:
         done["tidied"] = refresh(data_dir, out_dir, raw, idx, log)
     idx["articles"].sort(key=lambda a: (a.get("date") or "", a.get("id") or ""), reverse=True)

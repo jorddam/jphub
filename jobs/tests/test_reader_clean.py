@@ -156,6 +156,32 @@ class Refresh(unittest.TestCase):
         idx = reader_build.load_index(self.out)
         self.assertEqual(reader_build.refresh(self.data, self.out, self.raw, idx)["rewritten"], 0)
 
+    def test_copies_extracted_the_old_way_are_fetched_again_and_a_failed_fetch_keeps_the_old_copy(self):
+        self.records(4)
+        reader_build.run(self.data, self.out, "2026-12-13T12:00:00Z", build=self.build(), log=lambda *_: None, text=True, raw=self.raw)
+        idx = reader_build.load_index(self.out)
+        for a in idx["articles"]:
+            a.pop("x")                                              # as if made before the extractor changed
+        reader_build._write(os.path.join(self.out, "index.json"), idx)
+        self.assertEqual(len(reader_build.redo(idx)), 4)
+
+        def better(item, fetch):
+            i = int(item["url"].rsplit("/", 1)[1])
+            if i == 3:
+                return None, {"pages": [], "partial": False, "problems": ["first page: 403"]}
+            return ({"title": item["title"], "source": item["source"], "author": item["author"], "images": {},
+                     "xhtml": HEAD + para(i, 6) + "<figure><figcaption>作り物の写真の説明がこんどは入っています。</figcaption></figure>\n" + FOOT},
+                    {"pages": [1300], "chars": 1300, "pictures": 0, "partial": False, "problems": []})
+        one = reader_build.run(self.data, self.out, "2026-12-14T12:00:00Z", build=better, log=lambda *_: None, text=True, raw=self.raw, batch=3)["again"]
+        two = reader_build.run(self.data, self.out, "2026-12-14T13:00:00Z", build=better, log=lambda *_: None, text=True, raw=self.raw, batch=3)["again"]
+        self.assertEqual((one["better"] + one["kept"], one["left"], two["better"] + two["kept"], two["left"]), (3, 1, 1, 0))
+        self.assertEqual((one["better"] + two["better"], one["kept"] + two["kept"]), (3, 1))
+        idx = reader_build.load_index(self.out)
+        self.assertEqual(reader_build.redo(idx), [])
+        self.assertIn("こんどは入っています", self.doc(1)["html"])
+        self.assertNotIn("こんどは入っています", self.doc(3)["html"])      # the one that could not be fetched keeps its copy
+        self.assertTrue(all(a["file"] for a in idx["articles"]))
+
     def test_a_copy_far_shorter_than_its_label_becomes_a_link(self):
         self.records(3, "Long (15 min+)")
         out = reader_build.run(self.data, self.out, "2026-12-13T12:00:00Z", build=self.build(chars=900), log=lambda *_: None, text=True, raw=self.raw)

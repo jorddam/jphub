@@ -81,7 +81,7 @@ def main(argv=None):
             raise SystemExit("reader needs --out")
         if args.plan:
             idx = reader_build.load_index(args.out)       # work to do: articles without a copy, and copies to tidy again
-            print(len(reader_build.plan(args.data, idx, now[:10], args.days)) + (reader_build.stale(idx) if args.text and args.raw else 0))
+            print(len(reader_build.plan(args.data, idx, now[:10], args.days)) + (reader_build.stale(idx) + len(reader_build.redo(idx)) if args.text and args.raw else 0))
             return 0
         print(json.dumps(reader_build.run(args.data, args.out, now, days=args.days, batch=args.batch, text=args.text, raw=args.raw), ensure_ascii=False))
         return 0

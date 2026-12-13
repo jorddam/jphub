@@ -32,6 +32,7 @@ GATE = re.compile(r"ここから先は会員限定|会員登録して続きを�
 BLOCKED = re.compile(r"Just a moment\.\.\.|Attention Required|Access Denied|captcha", re.I)
 JP = re.compile(r"[぀-ヿ一-鿿]")
 CAPTION = "⁣"          # marks alt text that is a real caption, not a site's filler alt
+CAPTION_LINE = "⟦写真の説明⟧"   # text-only copies: marks a paragraph that is a picture's caption
 
 
 class Web:
@@ -107,17 +108,29 @@ def read_rest_link(doc, url):
 
 
 # ---------- one page: the article body as simple XML ----------
-def with_captions(doc):
+def with_captions(doc, as_text=False):
     """A figure's caption is part of the article (on photo-led sites it carries the commentary), but the
-    extractor drops it. Move it into the picture's alt text, which the extractor keeps."""
+    extractor drops it. Move it into the picture's alt text, which the extractor keeps.
+
+    as_text (text-only copies): make the caption a paragraph of its own after the figure instead. The alt text
+    only survives when the extractor's own reading of the page is used; when it falls back to another method
+    for a page (it does when that finds more text), pictures and their alt text are gone, and with them every
+    caption of that page. A paragraph is kept either way."""
     for fig in list(doc.iter("figure")):
         cap, img = fig.find(".//figcaption"), fig.find(".//img")
         if cap is None or img is None:
             continue
         text = " ".join(cap.text_content().split())
-        if text:
-            img.set("alt", CAPTION + text)
         cap.drop_tree()
+        if not text:
+            continue
+        if as_text:
+            p = lhtml.Element("p")
+            p.text = CAPTION_LINE + text
+            p.tail, fig.tail = fig.tail, None
+            fig.addnext(p)
+        else:
+            img.set("alt", CAPTION + text)
     return lhtml.tostring(doc, encoding="unicode")
 
 
@@ -230,7 +243,10 @@ def to_xhtml(el, pics, page_url):
         level = level if level in ("h2", "h3", "h4", "h5", "h6") else "h2"
         return "<%s>%s</%s>\n" % (level, inner, level) if inner.strip() else ""
     if tag == "p":
-        return "<p>%s</p>\n" % inner if inner.strip() else ""
+        if inner.startswith(CAPTION_LINE):
+            cap = inner[len(CAPTION_LINE):].strip()
+            return "<figure><figcaption>%s</figcaption></figure>\n" % cap if cap else ""
+        return "<p>%s</p>\n" % inner.replace(CAPTION_LINE, "") if inner.strip() else ""
     if tag == "list":
         kind = "ol" if (el.get("rend") or "").startswith("ol") else "ul"
         return "<%s>%s</%s>\n" % (kind, inner, kind)
@@ -318,7 +334,7 @@ def build(item, fetch, pictures=True):
     first, page, cur = url, 1, url
     while True:
         gated = bool(GATE.search(doc.text_content() or ""))
-        root = extract(with_captions(doc), cur)
+        root = extract(with_captions(doc, as_text=not pictures), cur)
         if page == 1 and (root is None or not jp_chars("".join(root.itertext()))):
             rep["diag"] = diagnose(raw, cur)
         if root is None:
@@ -332,7 +348,7 @@ def build(item, fetch, pictures=True):
             main = root.find("main")
             for known in {item.get("title") or "", title}:      # the archive's wording and the page's own
                 drop_repeated_title(main, known)
-            text = "".join(main.itertext()) if main is not None else ""
+            text = ("".join(main.itertext()) if main is not None else "").replace(CAPTION_LINE, "")
             rep["pages"].append(jp_chars(text))
             if page > 1:
                 body += "<hr/>\n"
