@@ -170,7 +170,7 @@ class Refresh(unittest.TestCase):
             if i == 3:
                 return None, {"pages": [], "partial": False, "problems": ["first page: 403"]}
             return ({"title": item["title"], "source": item["source"], "author": item["author"], "images": {},
-                     "xhtml": HEAD + para(i, 6) + "<figure><figcaption>作り物の写真の説明がこんどは入っています。</figcaption></figure>\n" + FOOT},
+                     "xhtml": HEAD + para(i, 6) + "<figure><figcaption>記事%dの写真の説明がこんどは入っています。</figcaption></figure>\n" % i + FOOT},
                     {"pages": [1300], "chars": 1300, "pictures": 0, "partial": False, "problems": []})
         one = reader_build.run(self.data, self.out, "2026-12-14T12:00:00Z", build=better, log=lambda *_: None, text=True, raw=self.raw, batch=3)["again"]
         two = reader_build.run(self.data, self.out, "2026-12-14T13:00:00Z", build=better, log=lambda *_: None, text=True, raw=self.raw, batch=3)["again"]
