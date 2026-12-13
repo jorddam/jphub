@@ -18,7 +18,6 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 import requests
 import trafilatura
 from lxml import etree, html as lhtml
-from PIL import Image
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/131.0.0.0 Safari/537.36")
@@ -184,6 +183,7 @@ class Pictures:
             _, data = self.fetch(src, referer=page_url, binary=True)
             if data:
                 try:
+                    from PIL import Image      # only a copy with pictures needs Pillow
                     im = Image.open(io.BytesIO(data))
                     im.load()
                     if min(im.size) >= MIN_IMG_SIDE:
@@ -204,6 +204,17 @@ class Pictures:
             self.skipped += 1
         self.seen[src] = name
         return name
+
+
+class NoPictures:
+    """For a text-only copy: no picture is fetched, and a picture's caption is kept as a line of its own."""
+    captions_only = True
+
+    def __init__(self):
+        self.files, self.skipped = {}, 0
+
+    def add(self, src, page_url):
+        return None
 
 
 def to_xhtml(el, pics, page_url):
@@ -237,10 +248,10 @@ def to_xhtml(el, pics, page_url):
         return "<%s>%s</%s>" % (t, inner, t)
     if tag == "graphic":
         name = pics.add(el.get("src"), page_url)
-        if not name:
-            return ""
         alt = el.get("alt") or ""
         cap = escape(alt[len(CAPTION):].strip(), quote=False) if alt.startswith(CAPTION) else ""
+        if not name:
+            return "<figure><figcaption>%s</figcaption></figure>\n" % cap if cap and getattr(pics, "captions_only", False) else ""
         return '<figure><img src="%s" alt=""/>%s</figure>\n' % (name, "<figcaption>%s</figcaption>" % cap if cap else "")
     if tag == "table":
         return "<table>%s</table>\n" % inner
@@ -279,15 +290,16 @@ def drop_repeated_title(main, title):
             h.getparent().remove(h)
 
 
-def build(item, fetch):
+def build(item, fetch, pictures=True):
     """item: {url, title, source, author}. Returns (article or None, report).
+    With pictures=False nothing but the article's pages is fetched: the copy is its text and captions.
 
     article: {title, source, author, xhtml, images{name: bytes}}
     report:  counts only — pages (characters per page), pictures, partial, problems. Never article text.
     """
     url = item["url"]
     rep = {"pages": [], "pictures": 0, "pictures_skipped": 0, "partial": False, "problems": []}
-    pics = Pictures(fetch)
+    pics = Pictures(fetch) if pictures else NoPictures()
     body, title, site, author = "", "", "", ""
 
     status, raw = fetch(url)

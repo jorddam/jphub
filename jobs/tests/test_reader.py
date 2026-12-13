@@ -105,6 +105,22 @@ class Building(Base):
         with open(os.path.join(self.out, "index.json"), encoding="utf-8") as f:
             self.assertNotIn(PARA[:20], f.read())
 
+    def test_text_copy_is_a_small_json_file_with_the_article_in_it(self):
+        self.month("2026-12", [rec(1, "2026-12-11T11:00:00Z")])
+        out = self.run_job(good, text=True)
+        self.assertEqual(out["built"], 1)
+        first = self.index()["articles"][0]
+        self.assertEqual(first["file"], "2026-12/art-rec0001.json")
+        doc = json.loads(self.copy(first["file"]).decode("utf-8"))
+        self.assertEqual((doc["v"], doc["id"], doc["rec"], doc["url"]), (1, "art-rec0001", "rec0001", "https://example.test/a/1"))
+        self.assertEqual((doc["title"], doc["source"], doc["date"], doc["partial"], doc["chars"]), ("作り物の記事1", "試験サイト", "2026-12-11", False, 1200))
+        self.assertIn(PARA, doc["html"])
+        before = self.copy(first["file"])
+        self.assertEqual(self.run_job(good, text=True), {"built": 0, "linkOnly": 0, "waiting": 0, "left": 0})
+        self.assertEqual(self.copy(first["file"]), before)
+        with open(os.path.join(self.out, "index.json"), encoding="utf-8") as f:
+            self.assertNotIn(PARA[:20], f.read())
+
     def test_second_run_builds_nothing_and_keeps_everything(self):
         self.month("2026-12", [rec(1, "2026-12-11T11:00:00Z")])
         self.run_job(good)
@@ -188,8 +204,17 @@ class Pages(unittest.TestCase):
         self.asked = []
         return fetch
 
-    def build(self, pages, url="https://example.test/a/1"):
-        return reader_page.build({"url": url, "title": "作り物の記事", "source": "試験サイト", "author": ""}, self.site(pages))
+    def build(self, pages, url="https://example.test/a/1", **kw):
+        return reader_page.build({"url": url, "title": "作り物の記事", "source": "試験サイト", "author": ""}, self.site(pages), **kw)
+
+    def test_text_only_copy_fetches_no_picture_and_keeps_the_caption(self):
+        body = paras("前", 2) + "<figure><img src='/img/big.jpg'><figcaption>作り物の写真の説明</figcaption></figure>" + paras("後", 2)
+        art, rep = self.build({"https://example.test/a/1": page(body), "https://example.test/img/big.jpg": b"not asked for"}, pictures=False)
+        self.assertEqual(self.asked, ["https://example.test/a/1"])
+        self.assertEqual((rep["pictures"], art["images"]), (0, {}))
+        self.assertNotIn("<img", art["xhtml"])
+        self.assertIn("<figure><figcaption>作り物の写真の説明</figcaption></figure>", art["xhtml"])
+        self.assertIn("後1の段落です", art["xhtml"])
 
     def test_single_page(self):
         art, rep = self.build({"https://example.test/a/1": page(paras("一"))})

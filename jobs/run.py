@@ -5,7 +5,7 @@
   python jobs/run.py steam    --data <data repo folder>
   python jobs/run.py publish  --data <data repo folder> --out <folder> [--gyokan <gyokan.json>]
                               (the encrypted read-only copy; the passphrase comes from VIEW_PASSPHRASE)
-  python jobs/run.py reader   --data <data repo folder> --out <checkout of its "reader" branch> [--plan]
+  python jobs/run.py reader   --data <data repo folder> --out <data repo folder>/snapshots/reader --text [--plan]
                               (reading copies of the daily five for Gyokan; --plan only counts what is missing)
 
 With --fixture the jobs use the JSON stand-in sheet in <data>/_sheet instead of
@@ -60,6 +60,7 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=int(os.environ.get("COVERS_LIMIT") or 40))
     p.add_argument("--out", help="publish: the folder that holds the encrypted copy; reader: the reader branch")
     p.add_argument("--plan", action="store_true", help="reader: only say how many articles still need a copy")
+    p.add_argument("--text", action="store_true", help="reader: text-only JSON copies (no pictures) instead of EPUBs; --out is then snapshots/reader")
     p.add_argument("--days", type=int, default=int(os.environ.get("READER_DAYS") or 14), help="reader: how far back to look")
     p.add_argument("--batch", type=int, default=int(os.environ.get("READER_BATCH") or 15), help="reader: most articles per run")
     p.add_argument("--gyokan", help="publish: Gyokan's sync file, if it should be included")
@@ -80,7 +81,7 @@ def main(argv=None):
         if args.plan:
             print(len(reader_build.plan(args.data, reader_build.load_index(args.out), now[:10], args.days)))
             return 0
-        print(json.dumps(reader_build.run(args.data, args.out, now, days=args.days, batch=args.batch), ensure_ascii=False))
+        print(json.dumps(reader_build.run(args.data, args.out, now, days=args.days, batch=args.batch, text=args.text), ensure_ascii=False))
         return 0
 
     if args.job == "covers":      # needs no credentials: it reads the snapshots and public pages
