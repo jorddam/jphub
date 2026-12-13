@@ -1,6 +1,7 @@
 import { h, $, clear, topbar, setSync, ago, toast, local, setLocal } from "../lib/core.js";
 import * as data from "../lib/data.js";
 import { loadArticles, articlesDue, fetchNewArticles, loadArticleMonths, loadArticleMonth } from "../lib/sources.js";
+import { taskMenu, holdFor } from "../lib/tasks.js";
 
 topbar("articles");
 
@@ -49,46 +50,13 @@ async function setRead(rec, value) {
   await load();
 }
 
-// タスクに追加: put an article on the task app's list (段取り Dandori, another page of this same site) for today or tomorrow.
-// The task app takes what is left under "dandori.inbox" in this site's storage. Nothing else is shared with it.
-function taskAdd(a, plus) {
-  const d = new Date(); d.setDate(d.getDate() + plus);
-  const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  try {
-    const list = JSON.parse(localStorage.getItem("dandori.inbox") || "[]");
-    list.push({ kind: "article", title: a.jp || a.en || a.url, date, url: a.url, ref: { id: a.id, source: a.source || "" } });
-    localStorage.setItem("dandori.inbox", JSON.stringify(list));
-    toast(plus ? "明日のタスクに追加しました" : "今日のタスクに追加しました");
-  } catch { toast("タスクに追加できませんでした"); }
-}
-function taskMenu(x, y, a) {
-  document.querySelector(".taskmenu")?.remove();
-  const close = () => { menu.remove(); removeEventListener("pointerdown", away, true); removeEventListener("scroll", close, true); };
-  const away = e => { if (!menu.contains(e.target)) close(); };
-  const menu = h("div", { class: "taskmenu", role: "menu" },
-    h("button", { type: "button", role: "menuitem", text: "今日のタスクに追加", onclick: () => { close(); taskAdd(a, 0); } }),
-    h("button", { type: "button", role: "menuitem", text: "明日のタスクに追加", onclick: () => { close(); taskAdd(a, 1); } }));
-  document.body.append(menu);
-  menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + "px";
-  menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + "px";
-  setTimeout(() => { addEventListener("pointerdown", away, true); addEventListener("scroll", close, true); }, 0);
-}
-// Holding the title for half a second (or right-clicking it) opens the same menu as the ＋ タスク button. A hold never also opens the article.
-function holdFor(el, a) {
-  let timer = 0, held = false, x0 = 0, y0 = 0;
-  const stop = () => clearTimeout(timer);
-  el.addEventListener("pointerdown", e => { if (e.button) return; held = false; x0 = e.clientX; y0 = e.clientY; stop(); timer = setTimeout(() => { held = true; taskMenu(x0, y0, a); }, 500); });
-  el.addEventListener("pointermove", e => { if (Math.abs(e.clientX - x0) > 10 || Math.abs(e.clientY - y0) > 10) stop(); });
-  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) el.addEventListener(ev, stop);
-  el.addEventListener("contextmenu", e => { e.preventDefault(); stop(); if (!held) taskMenu(e.clientX, e.clientY, a); });
-  el.addEventListener("click", e => { if (held) { held = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
-  return el;
-}
+// What the task app is given for an article (see lib/tasks.js).
+const taskOf = a => ({ kind: "article", title: a.jp || a.en || a.url, url: a.url, ref: { id: a.id, source: a.source || "" } });
 
 function card(a) {
   const vocab = String(a.vocab || "").split("\n").map(s => s.trim()).filter(Boolean);
   return h("article", { class: "art" + (a.read ? " read" : "") },
-    holdFor(h("h3", {}, h("a", { href: a.url, target: "_blank", rel: "noopener", text: a.jp })), a),
+    holdFor(h("h3", {}, h("a", { href: a.url, target: "_blank", rel: "noopener", text: a.jp })), taskOf(a)),
     a.en ? h("span", { class: "en", text: a.en }) : null,
     h("div", { class: "meta" }, a.source ? h("span", { class: "tag jp", text: a.source }) : null,
       a.category ? h("span", { class: "tag jp", text: a.category.split(" / ")[0] }) : null,
@@ -98,7 +66,7 @@ function card(a) {
     vocab.length ? h("details", {}, h("summary", { text: `単語 ${vocab.length}` }), h("ul", { class: "vocab" }, vocab.map(v => h("li", { text: v })))) : null,
     h("div", { class: "foot2" },
       h("a", { class: "btn", href: a.url, target: "_blank", rel: "noopener", text: "読む ↗" }),
-      h("button", { class: "btn", type: "button", text: "＋ タスク", onclick: e => { const r = e.currentTarget.getBoundingClientRect(); taskMenu(r.left, r.bottom + 6, a); } }),
+      h("button", { class: "btn", type: "button", text: "＋ タスク", onclick: e => { const r = e.currentTarget.getBoundingClientRect(); taskMenu(r.left, r.bottom + 6, taskOf(a)); } }),
       !data.canWrite ? (a.read ? h("span", { class: "tag jp", text: "既読" }) : null)
         : h("button", { class: "btn" + (a.read ? "" : " primary"), type: "button", text: a.read ? (a.pending ? "既読（同期中）" : "未読に戻す") : "既読にする",
           onclick: () => setRead(a, !a.read) })));

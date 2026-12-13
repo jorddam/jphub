@@ -192,3 +192,8 @@ details.line > summary .chev { margin-left: auto; color: var(--muted); font-size
 @media (prefers-reduced-motion: no-preference) {
   a.stn, .dep, .pin, .rowi, .work, .chip { transition: background-color 120ms ease; }
 }
+
+/* the "add to tasks" menu (lib/tasks.js) */
+.taskmenu { position: fixed; z-index: 50; min-width: 220px; display: grid; background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 4px; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5); }
+.taskmenu button { text-align: left; padding: 11px 13px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.taskmenu button:hover { background: rgba(127, 127, 127, 0.16); }

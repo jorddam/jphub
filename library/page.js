@@ -6,6 +6,7 @@ import { loadSteam, loadJournal, loadHiroicho, loadGameMeta } from "../lib/sourc
 import { renderBookroom, coverEl } from "./shelf.js";
 import { renderTiles } from "./tiles.js";
 import * as games from "./games.js";
+import { taskMenu } from "../lib/tasks.js";
 
 topbar("library");
 
@@ -43,6 +44,8 @@ function inPool(w) {
   return true;
 }
 const gameView = () => state.type === "games";
+// What the task app is given for a game: its name and the address of its sheet on this page, so the task can open it again.
+const gameTask = w => ({ kind: "game", title: w.title, url: new URL(`?t=games&w=${encodeURIComponent(w.id)}`, location.href).href, ref: { id: w.id, appid: w.appid || null } });
 const matches = w => inPool(w) && (!gameView() || games.passes(w, state.filter === "all"));
 function statusTag(w) {
   if (w.conflict) return h("span", { class: "tag jp pending", text: "シートと違います" });
@@ -109,7 +112,7 @@ function render() {
     renderBookroom($("#room"), lib.works.filter(w => w.type?.id === "books"), { onOpen: openSheet, query: state.q, sort: state.sort,
       selected: state.open, onSort: s => { setLocal("jphub.bookSort", s); go({ sort: s }); } });
   } else if (tiles) {
-    renderTiles($("#room"), sorted(), { onOpen: openSheet, steam, type,
+    renderTiles($("#room"), sorted(), { onOpen: openSheet, steam, type, taskOf: gameView() ? gameTask : null,
       limit: state.limit, onMore: () => go({ limit: state.limit + 300 }) });
   } else {
     const shown = sorted();
@@ -221,6 +224,7 @@ function openSheet(id) {
     h("div", { class: "btnrow" },
       w.link ? h("a", { class: "btn", href: w.link, target: "_blank", rel: "noopener", text: "開く ↗" }) : null,
       w.appid ? h("a", { class: "btn", href: `steam://rungameid/${encodeURIComponent(w.appid)}`, text: "Steamで起動" }) : null,
+      w.type?.id === "games" ? h("button", { class: "btn", type: "button", text: "＋ タスク", onclick: e => { const r = e.currentTarget.getBoundingClientRect(); taskMenu(r.left, r.bottom + 6, gameTask(w)); } }) : null,
       w.tab === "Ebooks" ? h("a", { class: "btn", href: "https://jorddam.github.io/gyokan/", target: "_blank", rel: "noopener", text: "行間で読む ↗" }) : null,
       notes || data.canWrite ? h("a", { class: "btn", href: `../notebook/?work=${encodeURIComponent(w.title)}`, text: notes ? `ノート ${notes}件` : "ノートを書く" }) : null));
   document.body.append(h("div", { class: "scrim", onclick: closeSheet }), body);
