@@ -14,6 +14,13 @@ passphrase ones included, and hand it to Gyokan to show in its reader.
 
     <out>/<YYYY-MM>/<id>.json        {v, id, rec, url, title, source, author, date, partial, chars, html}
 
+With a raw folder as well (raw=..., what runs now) the copy as extracted is kept there, outside snapshots/,
+and the copy in <out> is made from it by reader_clean: the site's own text that came along (menus,
+announcements, what follows 関連記事 ...) is taken out. Every run makes every copy again from its raw copy, so a
+line that turns out to repeat across a source's articles also leaves the copies made before that was known.
+A copy far shorter than the archive's length label says it should be is not kept as a copy: the article is
+listed as a link.
+
 Nothing is ever removed here: the shelf keeps an article until it is taken off in Gyokan.
 
 An article that cannot be fetched (a bot check, a refusal, nothing but a login wall) is tried on three
@@ -33,6 +40,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 INDEX = "index.json"
 TRIES = 3                   # runs an article is tried on before it is listed as link-only
+THIN_PER_MIN = 150          # characters per minute of the archive's length label; a copy with fewer is missing most of the article
 THIN = 600                  # a login-walled article with less free text than this is not worth a copy
 
 
@@ -157,18 +165,97 @@ def write_text(path, aid, art, entry, chars, partial):
         f.write("\n")
 
 
+def _minutes(label):
+    m = re.search(r"(\d+)\s*min", str(label or ""))
+    return int(m.group(1)) if m else 0
+
+
+def _doc_text(doc):
+    return json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
+def stale(idx):
+    """How many listed copies were made by an older set of tidying rules (or by none)."""
+    import reader_clean
+    return sum(1 for a in idx["articles"] if a.get("file") and a.get("clean") != reader_clean.VERSION)
+
+
+def refresh(data_dir, out_dir, raw_dir, idx, log=print):
+    """Make every reading copy again from its raw copy. Writes only the files that change. Returns counts."""
+    import reader_clean
+    entries = {a["id"]: a for a in idx["articles"]}
+    raws = {}
+    for path in glob.glob(os.path.join(raw_dir, "*", "art-*.json")):
+        doc = _read(path, None)
+        if isinstance(doc, dict) and isinstance(doc.get("html"), str) and doc.get("id"):
+            raws[doc["id"]] = (os.path.relpath(path, raw_dir).replace(os.sep, "/"), doc)
+    for a in idx["articles"]:       # a copy from before there was a raw folder is the raw copy
+        if a.get("file") and a["id"] not in raws:
+            doc = _read(os.path.join(out_dir, a["file"]), None)
+            if isinstance(doc, dict) and isinstance(doc.get("html"), str) and "clean" not in doc:
+                path = os.path.join(raw_dir, a["file"])
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(_doc_text(doc))
+                raws[a["id"]] = (a["file"], doc)
+    by_source = {}
+    for _, doc in raws.values():
+        by_source.setdefault(doc.get("source") or "", []).append(reader_clean.unit_texts(doc["html"]))
+    site = {s: reader_clean.site_text(v) for s, v in by_source.items()}
+    labels = {article_id(r): r.get("length") for r in recent_records(data_dir, "0000")}
+    done = {"copies": 0, "rewritten": 0, "siteLines": 0, "cutLines": 0, "thin": 0}
+    for aid in sorted(raws):
+        rel, doc = raws[aid]
+        a = entries.get(aid)
+        if a is None:
+            continue
+        path = os.path.join(out_dir, rel)
+        mins = _minutes(labels.get(aid))
+        if mins and not doc.get("partial") and (doc.get("chars") or 0) < THIN_PER_MIN * mins:
+            if os.path.exists(path):
+                os.remove(path)
+            for k in ("bytes", "clean"):
+                a.pop(k, None)
+            a.update({"file": None, "why": "shorter than its length label"})
+            done["thin"] += 1
+            continue
+        html, rep = reader_clean.clean(doc["html"], doc.get("source") or "", site.get(doc.get("source") or "", ()))
+        text = _doc_text(dict(doc, html=html, chars=rep["kept"], clean=reader_clean.VERSION))
+        try:
+            with open(path, encoding="utf-8") as f:
+                same = f.read() == text
+        except OSError:
+            same = False
+        if not same:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            done["rewritten"] += 1
+        a.update({"file": rel, "bytes": len(text.encode("utf-8")), "chars": rep["kept"], "clean": reader_clean.VERSION})
+        a.pop("why", None)
+        done["copies"] += 1
+        done["siteLines"] += rep["site"]
+        done["cutLines"] += rep["cut"]
+    return done
+
+
 def _entry(rec, aid):
     return {"id": aid, "rec": rec.get("id"), "date": (rec.get("added") or "")[:10], "title": rec.get("jp") or rec.get("en") or rec["url"],
             "source": rec.get("source") or urlsplit(rec["url"]).netloc, "author": rec.get("author") or "", "url": rec["url"]}
 
 
-def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=print, text=False):
+def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=print, text=False, raw=None):
     """Build up to `batch` missing copies. `fetch` and `build` are replaced in tests.
-    text=True makes text-only JSON copies (no picture is fetched); otherwise one-article EPUBs."""
+    text=True makes text-only JSON copies (no picture is fetched); otherwise one-article EPUBs.
+    raw=<folder> (with text): keep the copy as extracted there and make the tidied copy in out_dir from it."""
     idx = load_index(out_dir)
     todo = plan(data_dir, idx, now[:10], days)
     done = {"built": 0, "linkOnly": 0, "waiting": 0, "left": max(0, len(todo) - batch)}
     if not todo:
+        if text and raw and stale(idx):
+            done["tidied"] = refresh(data_dir, out_dir, raw, idx, log)
+            idx["v"], idx["at"] = 1, now
+            _write(os.path.join(out_dir, INDEX), idx)
         return done
     if build is None:
         from lib import reader_page
@@ -189,7 +276,7 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
         entry = _entry(rec, aid)
         if art:
             rel = "%s/%s.%s" % (entry["date"][:7] or "undated", aid, "json" if text else "epub")
-            path = os.path.join(out_dir, rel)
+            path = os.path.join(raw if text and raw else out_dir, rel)
             if text:
                 write_text(path, aid, art, entry, rep.get("chars", 0), rep.get("partial"))
             else:
@@ -212,6 +299,8 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
                 done["waiting"] += 1
         log(json.dumps({"id": aid, "source": entry["source"], "ok": bool(art), "pages": rep.get("pages"), "pictures": rep.get("pictures"),
                         "partial": rep.get("partial"), "why": why, "diag": rep.get("diag")}, ensure_ascii=False))
+    if text and raw:
+        done["tidied"] = refresh(data_dir, out_dir, raw, idx, log)
     idx["articles"].sort(key=lambda a: (a.get("date") or "", a.get("id") or ""), reverse=True)
     idx["v"], idx["at"] = 1, now
     _write(os.path.join(out_dir, INDEX), idx)
