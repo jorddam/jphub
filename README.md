@@ -36,12 +36,13 @@ the data with that passphrase and puts the encrypted files on a public Pages sit
 decrypts them on the device and hides everything that writes. The format is described in `lib/view.js` and
 `jobs/view_publish.py`.
 
-## Reading the daily five in Gyokan
+## The daily five in Gyokan
 
-The `reader` job saves a reading copy of each new article (split pages joined, pictures shrunk) as a one-article EPUB
-on the data repo's `reader` branch, with a list in `index.json`. Gyokan's 記事 shelf reads that branch directly.
-The copies stay in the private repo: the branch is never part of the encrypted read-only copy, and nothing on it is removed.
-An article that cannot be fetched (a bot check, a refusal, a login wall with only a teaser) is listed as a link to the original site.
+Gyokan's 記事 tab shows this hub's `articles/` page in a frame, the same way its ハブ tab shows the home page; the hub signs in
+by itself there. The page's ランダムに一本 link opens one article drawn from the whole history.
+
+The `reader` job (reading copies of each article as one-article EPUBs on the data repo's `reader` branch, for a shelf inside
+Gyokan) is no longer used: its workflow in the data repo was switched off on 2026-12-12. The code and the branch are left as they were.
 
 ## Rules this code keeps
 
