@@ -39,7 +39,7 @@ decrypts them on the device and hides everything that writes. The format is desc
 ## The daily five in Gyokan
 
 Gyokan's 記事 tab shows this hub's `articles/` page in a frame, the same way its ハブ tab shows the home page; the hub signs in
-by itself there. The page's ランダムに一本 link opens one article drawn from the whole history.
+by itself there. The page's ランダムに一本 button draws one article from the whole history and shows its card first.
 
 The `reader` job (reading copies of each article as one-article EPUBs on the data repo's `reader` branch, for a shelf inside
 Gyokan) is no longer used: its workflow in the data repo was switched off on 2026-12-12. The code and the branch are left as they were.
