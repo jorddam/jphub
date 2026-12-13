@@ -4,7 +4,7 @@
 name: view
 on:
   workflow_run:
-    workflows: [snapshot, steam, articles, covers, outbox]
+    workflows: [snapshot, steam, articles, covers, outbox, reader]
     types: [completed]
   push:
     branches: [main]

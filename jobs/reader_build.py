@@ -8,6 +8,12 @@ so the main branch stays small and the read-only copy the view job publishes nev
     <out>/index.json                 every article on the shelf, newest first
     <out>/<YYYY-MM>/<id>.epub        one article
 
+With text=True (what runs now) a copy is the article's text only, as a small JSON file, and <out> is
+snapshots/reader/ on the main branch: there the hub's articles page can read it on every device, the
+passphrase ones included, and hand it to Gyokan to show in its reader.
+
+    <out>/<YYYY-MM>/<id>.json        {v, id, rec, url, title, source, author, date, partial, chars, html}
+
 Nothing is ever removed here: the shelf keeps an article until it is taken off in Gyokan.
 
 An article that cannot be fetched (a bot check, a refusal, nothing but a login wall) is tried on three
@@ -141,13 +147,24 @@ def write_epub(path, aid, art, now):
             put("OEBPS/" + name, images[name], zipfile.ZIP_STORED)
 
 
+def write_text(path, aid, art, entry, chars, partial):
+    """The text-only copy. The same article gives the same bytes, so a rebuilt copy commits nothing."""
+    doc = {"v": 1, "id": aid, "rec": entry.get("rec"), "url": entry["url"], "title": art["title"], "source": art.get("source") or "",
+           "author": art.get("author") or "", "date": entry.get("date") or "", "partial": bool(partial), "chars": chars, "html": art["xhtml"]}
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+        f.write("\n")
+
+
 def _entry(rec, aid):
     return {"id": aid, "rec": rec.get("id"), "date": (rec.get("added") or "")[:10], "title": rec.get("jp") or rec.get("en") or rec["url"],
             "source": rec.get("source") or urlsplit(rec["url"]).netloc, "author": rec.get("author") or "", "url": rec["url"]}
 
 
-def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=print):
-    """Build up to `batch` missing copies. `fetch` and `build` are replaced in tests."""
+def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=print, text=False):
+    """Build up to `batch` missing copies. `fetch` and `build` are replaced in tests.
+    text=True makes text-only JSON copies (no picture is fetched); otherwise one-article EPUBs."""
     idx = load_index(out_dir)
     todo = plan(data_dir, idx, now[:10], days)
     done = {"built": 0, "linkOnly": 0, "waiting": 0, "left": max(0, len(todo) - batch)}
@@ -155,7 +172,7 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
         return done
     if build is None:
         from lib import reader_page
-        build = reader_page.build
+        build = (lambda item, get: reader_page.build(item, get, pictures=False)) if text else reader_page.build
         fetch = fetch or reader_page.Web().fetch
     for rec in todo[:batch]:
         aid, key = article_id(rec), str(rec.get("id") or url_key(rec["url"]))
@@ -171,9 +188,12 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
             art, why = None, why or "no article text found"
         entry = _entry(rec, aid)
         if art:
-            rel = "%s/%s.epub" % (entry["date"][:7] or "undated", aid)
+            rel = "%s/%s.%s" % (entry["date"][:7] or "undated", aid, "json" if text else "epub")
             path = os.path.join(out_dir, rel)
-            write_epub(path, aid, art, now)
+            if text:
+                write_text(path, aid, art, entry, rep.get("chars", 0), rep.get("partial"))
+            else:
+                write_epub(path, aid, art, now)
             entry.update({"file": rel, "bytes": os.path.getsize(path), "chars": rep.get("chars", 0), "pages": len(rep.get("pages") or []),
                           "pics": rep.get("pictures", 0), "partial": bool(rep.get("partial")), "built": now})
             idx["articles"].append(entry)

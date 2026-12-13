@@ -1,6 +1,6 @@
 import { h, $, clear, topbar, setSync, ago, toast, local, setLocal } from "../lib/core.js";
 import * as data from "../lib/data.js";
-import { loadArticles, articlesDue, fetchNewArticles, loadArticleMonths, loadArticleMonth } from "../lib/sources.js";
+import { loadArticles, articlesDue, fetchNewArticles, loadArticleMonths, loadArticleMonth, loadReaderIndex, loadReaderCopy } from "../lib/sources.js";
 import { taskMenu, holdFor } from "../lib/tasks.js";
 
 topbar("articles");
@@ -50,13 +50,40 @@ async function setRead(rec, value) {
   await load();
 }
 
+// Inside Gyokan (its 記事 tab shows this page in a frame named gyokan-tab), an article that has a reading copy
+// opens in Gyokan's own reader: this page reads the copy with its own sign-in and hands the text to the app
+// around it, which is on the same origin. The link to the original page is always on the card as well.
+const inGyokan = window.name === "gyokan-tab" && window.parent !== window;
+let copies = { byRec: new Map(), byUrl: new Map() };
+const copyOf = a => inGyokan ? copies.byRec.get(a.id) || copies.byUrl.get(a.url) || null : null;
+let handing = false;
+async function readInGyokan(a, entry) {
+  if (handing) return;
+  handing = true;
+  toast("記事を開いています…", 8000);
+  try {
+    const doc = await loadReaderCopy(entry);
+    if (!doc) throw new Error("the copy is not there");
+    window.parent.postMessage({ type: "jphub:read", v: 1, article: { id: entry.id, url: a.url, title: a.jp || doc.title || "",
+      source: a.source || doc.source || "", author: a.author || doc.author || "", date: (a.added || "").slice(0, 10),
+      partial: !!doc.partial, html: doc.html } }, location.origin);
+    document.querySelector(".toast")?.remove();
+  } catch (e) {
+    console.error(e);
+    toast("本文を読み込めませんでした。「Safariで開く」から読めます。", 5000);
+  }
+  handing = false;
+}
+
 // What the task app is given for an article (see lib/tasks.js).
 const taskOf = a => ({ kind: "article", title: a.jp || a.en || a.url, url: a.url, ref: { id: a.id, source: a.source || "" } });
 
 function card(a) {
   const vocab = String(a.vocab || "").split("\n").map(s => s.trim()).filter(Boolean);
+  const copy = copyOf(a);
   return h("article", { class: "art" + (a.read ? " read" : "") },
-    holdFor(h("h3", {}, h("a", { href: a.url, target: "_blank", rel: "noopener", text: a.jp })), taskOf(a)),
+    holdFor(h("h3", {}, h("a", { href: a.url, target: "_blank", rel: "noopener", text: a.jp,
+      onclick: copy ? e => { e.preventDefault(); readInGyokan(a, copy); } : null })), taskOf(a)),
     a.en ? h("span", { class: "en", text: a.en }) : null,
     h("div", { class: "meta" }, a.source ? h("span", { class: "tag jp", text: a.source }) : null,
       a.category ? h("span", { class: "tag jp", text: a.category.split(" / ")[0] }) : null,
@@ -65,10 +92,11 @@ function card(a) {
     a.hook ? h("p", { class: "hook", text: a.hook }) : null,
     vocab.length ? h("details", {}, h("summary", { text: `単語 ${vocab.length}` }), h("ul", { class: "vocab" }, vocab.map(v => h("li", { text: v })))) : null,
     h("div", { class: "foot2" },
-      h("a", { class: "btn", href: a.url, target: "_blank", rel: "noopener", text: "読む ↗" }),
+      copy ? h("button", { class: "btn primary", type: "button", text: "行間で読む", onclick: () => readInGyokan(a, copy) }) : null,
+      h("a", { class: "btn", href: a.url, target: "_blank", rel: "noopener", text: inGyokan ? "Safariで開く ↗" : "読む ↗" }),
       h("button", { class: "btn", type: "button", text: "＋ タスク", onclick: e => { const r = e.currentTarget.getBoundingClientRect(); taskMenu(r.left, r.bottom + 6, taskOf(a)); } }),
       !data.canWrite ? (a.read ? h("span", { class: "tag jp", text: "既読" }) : null)
-        : h("button", { class: "btn" + (a.read ? "" : " primary"), type: "button", text: a.read ? (a.pending ? "既読（同期中）" : "未読に戻す") : "既読にする",
+        : h("button", { class: "btn" + (a.read || copy ? "" : " primary"), type: "button", text: a.read ? (a.pending ? "既読（同期中）" : "未読に戻す") : "既読にする",
           onclick: () => setRead(a, !a.read) })));
 }
 
@@ -189,6 +217,7 @@ async function load() {
   try {
     feed = await loadArticles();
     months = await loadArticleMonths().catch(() => months);
+    if (inGyokan) copies = await loadReaderIndex().catch(() => copies);
     // Months already opened are read again, so a read mark shows there too.
     await Promise.all([...older.keys()].map(m => openMonth(m).catch(() => null)));
     // The article drawn at random is read again too, wherever its month is kept, so a read mark shows on its card.
