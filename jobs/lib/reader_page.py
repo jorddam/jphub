@@ -21,7 +21,8 @@ from lxml import etree, html as lhtml
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/131.0.0.0 Safari/537.36")
-PAUSE = 1.2                 # seconds between requests
+PAUSE = 1.2                 # seconds between requests for pages
+PAUSE_PICTURE = 0.3         # and for pictures, which come from the site's file servers
 MAX_PAGES = 12
 MAX_IMAGES = 70             # per article
 IMG_WIDTH = 1000
@@ -51,7 +52,7 @@ class Web:
                                      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"})
 
     def fetch(self, url, referer=None, binary=False):
-        wait = self.pause - (time.time() - self.last)
+        wait = (min(self.pause, PAUSE_PICTURE) if binary else self.pause) - (time.time() - self.last)
         if wait > 0:
             time.sleep(wait)
         try:
