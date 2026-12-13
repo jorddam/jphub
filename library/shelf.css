@@ -82,6 +82,7 @@
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 20px 14px; align-items: start; }
 @media (min-width: 700px) { .tiles { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 24px 18px; } }
 .tile { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tile.holdable { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .tile .art { position: relative; display: block; }
 .tile .cov { --cs: 15px; transition: transform .2s, box-shadow .2s; }
 .tile.sq .cov { aspect-ratio: 1 / 1; border-radius: 10px; }
