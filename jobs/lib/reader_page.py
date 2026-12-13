@@ -33,6 +33,12 @@ BLOCKED = re.compile(r"Just a moment\.\.\.|Attention Required|Access Denied|capt
 JP = re.compile(r"[぀-ヿ一-鿿]")
 CAPTION = "⁣"          # marks alt text that is a real caption, not a site's filler alt
 CAPTION_LINE = "⟦写真の説明⟧"   # text-only copies: marks a paragraph that is a picture's caption
+PLACE = "⟦写真:%d⟧"            # text copies with pictures: stands where a captioned picture was; the number is its place in the page's list
+PLACE_RE = re.compile(r"^⟦写真:(\d+)⟧")
+PLACE_ANY = re.compile(r"⟦写真:\d+⟧")
+SMALL_WIDTH = 720           # pictures in a text copy: narrow, WebP, low quality (a photo comes to roughly 20-40 KB)
+SMALL_QUALITY = 45
+SMALL_BUDGET = 4 * 1024 * 1024      # and no more than this for one article
 
 
 class Web:
@@ -108,14 +114,26 @@ def read_rest_link(doc, url):
 
 
 # ---------- one page: the article body as simple XML ----------
-def with_captions(doc, as_text=False):
+def picture_address(img):
+    """Where the picture really is: sites that load pictures late keep it in another attribute."""
+    for attr in ("data-src", "data-lazy-src", "data-original", "src"):
+        v = (img.get(attr) or "").strip()
+        if v and not v.startswith("data:"):
+            return v
+    return ""
+
+
+def with_captions(doc, as_text=False, figures=None):
     """A figure's caption is part of the article (on photo-led sites it carries the commentary), but the
     extractor drops it. Move it into the picture's alt text, which the extractor keeps.
 
     as_text (text-only copies): make the caption a paragraph of its own after the figure instead. The alt text
     only survives when the extractor's own reading of the page is used; when it falls back to another method
     for a page (it does when that finds more text), pictures and their alt text are gone, and with them every
-    caption of that page. A paragraph is kept either way."""
+    caption of that page. A paragraph is kept either way.
+
+    figures (a list, with as_text): the copy keeps pictures too. The paragraph then also stands for the picture:
+    it starts with a numbered mark, and the picture's address is added to the list under that number."""
     for fig in list(doc.iter("figure")):
         cap, img = fig.find(".//figcaption"), fig.find(".//img")
         if cap is None or img is None:
@@ -126,7 +144,12 @@ def with_captions(doc, as_text=False):
             continue
         if as_text:
             p = lhtml.Element("p")
-            p.text = CAPTION_LINE + text
+            if figures is not None and picture_address(img):
+                p.text = PLACE % len(figures) + text
+                figures.append(picture_address(img))
+                img.drop_tree()             # it is in the list now: not a second time through the extractor
+            else:
+                p.text = CAPTION_LINE + text
             p.tail, fig.tail = fig.tail, None
             fig.addnext(p)
         else:
@@ -182,8 +205,9 @@ def diagnose(raw, url):
 class Pictures:
     """Downloads the pictures of one article, shrinks them, and names them for the book."""
 
-    def __init__(self, fetch):
+    def __init__(self, fetch, small=False):
         self.fetch, self.files, self.seen, self.skipped = fetch, {}, {}, 0
+        self.small, self.bytes, self.figures = small, 0, []
 
     def add(self, src, page_url):
         if not src or src.startswith("data:"):
@@ -192,7 +216,7 @@ class Pictures:
         if src in self.seen:
             return self.seen[src]
         name = None
-        if len(self.files) < MAX_IMAGES:
+        if len(self.files) < MAX_IMAGES and not (self.small and self.bytes >= SMALL_BUDGET):
             _, data = self.fetch(src, referer=page_url, binary=True)
             if data:
                 try:
@@ -205,12 +229,18 @@ class Pictures:
                             im = im.convert("RGBA")
                             bg.paste(im, mask=im.split()[3])
                             im = bg
-                        if im.width > IMG_WIDTH:
-                            im = im.resize((IMG_WIDTH, round(im.height * IMG_WIDTH / im.width)), Image.LANCZOS)
+                        width = SMALL_WIDTH if self.small else IMG_WIDTH
+                        if im.width > width:
+                            im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
                         buf = io.BytesIO()
-                        im.convert("RGB").save(buf, "JPEG", quality=72)
-                        name = "img/%02d.jpg" % (len(self.files) + 1)
+                        if self.small:
+                            im.convert("RGB").save(buf, "WEBP", quality=SMALL_QUALITY, method=4)
+                            name = "img/%02d.webp" % (len(self.files) + 1)
+                        else:
+                            im.convert("RGB").save(buf, "JPEG", quality=72)
+                            name = "img/%02d.jpg" % (len(self.files) + 1)
                         self.files[name] = buf.getvalue()
+                        self.bytes += len(self.files[name])
                 except Exception:
                     name = None
         if name is None:
@@ -224,7 +254,7 @@ class NoPictures:
     captions_only = True
 
     def __init__(self):
-        self.files, self.skipped = {}, 0
+        self.files, self.skipped, self.figures = {}, 0, []
 
     def add(self, src, page_url):
         return None
@@ -246,7 +276,14 @@ def to_xhtml(el, pics, page_url):
         if inner.startswith(CAPTION_LINE):
             cap = inner[len(CAPTION_LINE):].strip()
             return "<figure><figcaption>%s</figcaption></figure>\n" % cap if cap else ""
-        return "<p>%s</p>\n" % inner.replace(CAPTION_LINE, "") if inner.strip() else ""
+        m = PLACE_RE.match(inner)
+        if m:                           # a captioned picture: fetch it now, and keep the caption whether or not it comes
+            n, cap = int(m.group(1)), inner[m.end():].strip()
+            name = pics.add(pics.figures[n], page_url) if n < len(pics.figures) else None
+            if not name and not cap:
+                return ""
+            return "<figure>%s%s</figure>\n" % ('<img src="%s" alt=""/>' % name if name else "", "<figcaption>%s</figcaption>" % cap if cap else "")
+        return "<p>%s</p>\n" % inner if inner.strip() else ""
     if tag == "list":
         kind = "ol" if (el.get("rend") or "").startswith("ol") else "ul"
         return "<%s>%s</%s>\n" % (kind, inner, kind)
@@ -306,16 +343,19 @@ def drop_repeated_title(main, title):
             h.getparent().remove(h)
 
 
-def build(item, fetch, pictures=True):
+def build(item, fetch, pictures=True, text=False):
     """item: {url, title, source, author}. Returns (article or None, report).
     With pictures=False nothing but the article's pages is fetched: the copy is its text and captions.
+    With text=True the copy is for reading as text (captions as lines of their own); with pictures as well,
+    its pictures are kept small.
 
     article: {title, source, author, xhtml, images{name: bytes}}
     report:  counts only — pages (characters per page), pictures, partial, problems. Never article text.
     """
     url = item["url"]
     rep = {"pages": [], "pictures": 0, "pictures_skipped": 0, "partial": False, "problems": []}
-    pics = Pictures(fetch) if pictures else NoPictures()
+    text = text or not pictures
+    pics = Pictures(fetch, small=text) if pictures else NoPictures()
     body, title, site, author = "", "", "", ""
 
     status, raw = fetch(url)
@@ -334,7 +374,9 @@ def build(item, fetch, pictures=True):
     first, page, cur = url, 1, url
     while True:
         gated = bool(GATE.search(doc.text_content() or ""))
-        root = extract(with_captions(doc, as_text=not pictures), cur)
+        pics.figures = [] if text and pictures else None
+        root = extract(with_captions(doc, as_text=text, figures=pics.figures), cur)
+        pics.figures = pics.figures or []
         if page == 1 and (root is None or not jp_chars("".join(root.itertext()))):
             rep["diag"] = diagnose(raw, cur)
         if root is None:
@@ -348,8 +390,8 @@ def build(item, fetch, pictures=True):
             main = root.find("main")
             for known in {item.get("title") or "", title}:      # the archive's wording and the page's own
                 drop_repeated_title(main, known)
-            text = ("".join(main.itertext()) if main is not None else "").replace(CAPTION_LINE, "")
-            rep["pages"].append(jp_chars(text))
+            words = PLACE_ANY.sub("", ("".join(main.itertext()) if main is not None else "").replace(CAPTION_LINE, ""))
+            rep["pages"].append(jp_chars(words))
             if page > 1:
                 body += "<hr/>\n"
             body += to_xhtml(main, pics, cur) if main is not None else ""
@@ -368,6 +410,7 @@ def build(item, fetch, pictures=True):
 
     rep["pictures"], rep["pictures_skipped"] = len(pics.files), pics.skipped
     rep["chars"] = sum(rep["pages"])
+    body = PLACE_ANY.sub("", body.replace(CAPTION_LINE, ""))       # a mark the extractor moved into other text is not shown
     if not body.strip():
         return None, rep
     # The archive's own title, source and author are the ones the crawl checked; the page's are the fallback.

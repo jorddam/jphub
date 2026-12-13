@@ -267,6 +267,24 @@ class Pages(unittest.TestCase):
         im = Image.open(io.BytesIO(art["images"]["img/01.jpg"]))
         self.assertEqual(im.width, reader_page.IMG_WIDTH)
 
+    def test_text_copy_with_pictures_keeps_them_small_with_their_captions(self):
+        def jpeg(w, h):
+            buf = io.BytesIO()
+            Image.new("RGB", (w, h), (120, 140, 160)).save(buf, "JPEG")
+            return buf.getvalue()
+        lazy = "<figure><img src='/img/loading.png' data-src='/img/big.jpg' class='lazy'><figcaption>作り物の写真の説明</figcaption></figure>"
+        body = paras("前", 2) + lazy + paras("中", 2) + "<figure><img src='/img/gone.jpg'><figcaption>届かない写真の説明</figcaption></figure>" + paras("後", 2)
+        art, rep = self.build({"https://example.test/a/1": page(body), "https://example.test/img/big.jpg": jpeg(2000, 1200),
+                               "https://example.test/img/loading.png": jpeg(32, 32)}, text=True)
+        self.assertEqual(list(art["images"]), ["img/01.webp"])
+        self.assertIn('<figure><img src="img/01.webp" alt=""/><figcaption>作り物の写真の説明</figcaption></figure>', art["xhtml"])
+        self.assertIn("<figure><figcaption>届かない写真の説明</figcaption></figure>", art["xhtml"])      # the caption stays when its picture does not come
+        self.assertNotIn("⟦", art["xhtml"])
+        im = Image.open(io.BytesIO(art["images"]["img/01.webp"]))
+        self.assertEqual((im.format, im.width), ("WEBP", reader_page.SMALL_WIDTH))
+        self.assertLess(len(art["images"]["img/01.webp"]), 20000)
+        self.assertNotIn("https://example.test/img/loading.png", self.asked)                         # the real address is used, not the placeholder
+
     def test_page_numbers(self):
         first = "https://example.test/archives/215679"
         self.assertEqual(reader_page.page_number("https://example.test/archives/215679/2", first), 2)

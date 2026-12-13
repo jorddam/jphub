@@ -1,7 +1,8 @@
-# Reading copies of the daily five. Fetches each new article (joining split pages) and saves its text, no
-# pictures, as a small JSON file in snapshots/reader/. The hub's articles page reads the copy (on every
-# device: the view job publishes it with the rest of snapshots/) and hands it to Gyokan, which shows it in
-# its own reader. An article whose site refuses the request stays a link. Nothing there is ever removed.
+# Reading copies of the daily five. Fetches each new article (joining split pages) and saves its text as a small
+# JSON file in snapshots/reader/, with its pictures (narrow, low quality) in a second file beside it. The hub's
+# articles page reads them (on every device: the view job publishes them with the rest of snapshots/) and hands
+# them to Gyokan, which shows the article in its own reader. An article whose site refuses the request stays a
+# link. Nothing there is ever removed.
 # The copy as extracted is kept in reader-raw/ (not published); the copy in snapshots/reader/ is made from it
 # with the site's own text taken out (jobs/reader_clean.py), and is made again whenever those rules change.
 name: reader
@@ -44,7 +45,7 @@ jobs:
         uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - if: steps.plan.outputs.todo != '0'
-        run: pip install --quiet "requests>=2.31,<3" "lxml>=5,<7" "trafilatura>=2.4,<3"
+        run: pip install --quiet "requests>=2.31,<3" "lxml>=5,<7" "trafilatura>=2.4,<3" "pillow>=10"
       - if: steps.plan.outputs.todo != '0'
         run: python3 .hub/jobs/run.py reader --text --data . --out snapshots/reader --raw reader-raw
       - name: Commit
