@@ -14,6 +14,9 @@ on:
       batch:
         description: Most articles to build in this run
         default: "15"
+      days:
+        description: How many days back to look (the daily run looks back 14; a large number fills in the older history)
+        default: "14"
 
 concurrency:
   group: data-writers          # with the other jobs that commit to main, one at a time
@@ -25,7 +28,10 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
+    env:                       # read by jobs/run.py
+      READER_DAYS: ${{ inputs.days || '14' }}
+      READER_BATCH: ${{ inputs.batch || '15' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
@@ -38,7 +44,7 @@ jobs:
       - if: steps.plan.outputs.todo != '0'
         run: pip install --quiet "requests>=2.31,<3" "lxml>=5,<7" "trafilatura>=2.4,<3"
       - if: steps.plan.outputs.todo != '0'
-        run: python3 .hub/jobs/run.py reader --text --data . --out snapshots/reader --batch "${{ inputs.batch || '15' }}"
+        run: python3 .hub/jobs/run.py reader --text --data . --out snapshots/reader
       - name: Commit
         run: |
           rm -rf .hub
