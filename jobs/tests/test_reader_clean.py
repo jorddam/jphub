@@ -144,6 +144,31 @@ class Refresh(unittest.TestCase):
         self.assertEqual(reader_build.stale(idx), 0)
         self.assertTrue(all(a["clean"] == reader_clean.VERSION and a["file"] for a in idx["articles"]))
 
+    def test_pictures_go_in_a_file_beside_the_copy_and_leave_with_it(self):
+        self.records(3)
+
+        def b(item, fetch):
+            i = int(item["url"].rsplit("/", 1)[1])
+            return ({"title": item["title"], "source": item["source"], "author": item["author"], "images": {"img/01.webp": b"made-up bytes %d" % i},
+                     "xhtml": HEAD + para(i, 6) + '<figure><img src="img/01.webp" alt=""/><figcaption>記事%dの写真の説明です。</figcaption></figure>\n' % i + FOOT},
+                    {"pages": [1200], "chars": 1200, "pictures": 1, "partial": False, "problems": []})
+        reader_build.run(self.data, self.out, "2026-12-13T12:00:00Z", build=b, log=lambda *_: None, text=True, raw=self.raw)
+        idx = reader_build.load_index(self.out)
+        a = next(x for x in idx["articles"] if x["id"] == "art-rec0001")
+        self.assertEqual((a["img"], a["pics"], a["x"]), ("2026-12/art-rec0001.img.json", 1, reader_build.EXTRACT))
+        with open(os.path.join(self.out, a["img"]), encoding="utf-8") as f:
+            import base64
+            self.assertEqual(base64.b64decode(json.load(f)["images"]["img/01.webp"]), b"made-up bytes 1")
+        self.assertIn('<img src="img/01.webp" alt=""', self.doc(1)["html"])
+        self.assertEqual(reader_build.refresh(self.data, self.out, self.raw, idx)["rewritten"], 0)
+        # fetched again without pictures: the file goes
+        for x in idx["articles"]:
+            x.pop("x")
+        reader_build._write(os.path.join(self.out, "index.json"), idx)
+        reader_build.run(self.data, self.out, "2026-12-14T12:00:00Z", build=self.build(), log=lambda *_: None, text=True, raw=self.raw)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "2026-12", "art-rec0001.img.json")))
+        self.assertIsNone(next(x for x in reader_build.load_index(self.out)["articles"] if x["id"] == "art-rec0001")["img"])
+
     def test_copies_from_before_become_raw_and_a_second_pass_writes_nothing(self):
         self.records(4)
         reader_build.run(self.data, self.out, "2026-12-13T12:00:00Z", build=self.build(), log=lambda *_: None, text=True)     # the old way: raw in out

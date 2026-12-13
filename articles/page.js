@@ -66,7 +66,7 @@ async function readInGyokan(a, entry) {
     if (!doc) throw new Error("the copy is not there");
     window.parent.postMessage({ type: "jphub:read", v: 1, article: { id: entry.id, url: a.url, title: a.jp || doc.title || "",
       source: a.source || doc.source || "", author: a.author || doc.author || "", date: (a.added || "").slice(0, 10),
-      partial: !!doc.partial, html: doc.html } }, location.origin);
+      partial: !!doc.partial, html: doc.html, images: doc.images } }, location.origin);
     document.querySelector(".toast")?.remove();
   } catch (e) {
     console.error(e);

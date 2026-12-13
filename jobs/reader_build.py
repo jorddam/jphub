@@ -40,8 +40,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 INDEX = "index.json"
 TRIES = 3                   # runs an article is tried on before it is listed as link-only
-EXTRACT = 2                 # raise when the fetching or extracting changes: every copy is then fetched again, a batch at a time
-                            # (2: a picture's caption is kept as a paragraph, so no page of an article loses its captions)
+EXTRACT = 3                 # raise when the fetching or extracting changes: every copy is then fetched again, a batch at a time
+                            # (2: a picture's caption is kept as a paragraph, so no page of an article loses its captions;
+                            #  3: pictures are kept, small, in a file beside the copy)
 THIN_PER_MIN = 150          # characters per minute of the archive's length label; a copy with fewer is missing most of the article
 THIN = 600                  # a login-walled article with less free text than this is not worth a copy
 
@@ -167,6 +168,24 @@ def write_text(path, aid, art, entry, chars, partial):
         f.write("\n")
 
 
+def write_pictures(out_dir, rel, images):
+    """The copy's pictures, in one file beside it: {v, images: {name: base64}}. Returns its path under out_dir, or None.
+    A copy without pictures has no such file (one left from an earlier fetch is removed)."""
+    import base64
+    rel_img = rel[:-5] + ".img.json"
+    path = os.path.join(out_dir, rel_img)
+    if not images:
+        if os.path.exists(path):
+            os.remove(path)
+        return None
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write('{"v":1,"images":{\n')
+        f.write(",\n".join('%s:"%s"' % (json.dumps(name), base64.b64encode(images[name]).decode("ascii")) for name in sorted(images)))
+        f.write("\n}}\n")
+    return rel_img
+
+
 def _minutes(label):
     m = re.search(r"(\d+)\s*min", str(label or ""))
     return int(m.group(1)) if m else 0
@@ -220,9 +239,10 @@ def refresh(data_dir, out_dir, raw_dir, idx, log=print):
         path = os.path.join(out_dir, rel)
         mins = _minutes(labels.get(aid))
         if mins and not doc.get("partial") and (doc.get("chars") or 0) < THIN_PER_MIN * mins:
-            if os.path.exists(path):
-                os.remove(path)
-            for k in ("bytes", "clean"):
+            for gone in (path, path[:-5] + ".img.json"):
+                if os.path.exists(gone):
+                    os.remove(gone)
+            for k in ("bytes", "clean", "img"):
                 a.pop(k, None)
             a.update({"file": None, "why": "shorter than its length label"})
             done["thin"] += 1
@@ -268,7 +288,7 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
         return done
     if build is None:
         from lib import reader_page
-        build = (lambda item, get: reader_page.build(item, get, pictures=False)) if text else reader_page.build
+        build = (lambda item, get: reader_page.build(item, get, pictures=True, text=True)) if text else reader_page.build
         fetch = fetch or reader_page.Web().fetch
     for rec in todo[:batch]:
         aid, key = article_id(rec), str(rec.get("id") or url_key(rec["url"]))
@@ -294,6 +314,8 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
                           "pics": rep.get("pictures", 0), "partial": bool(rep.get("partial")), "built": now})
             if text:
                 entry["x"] = EXTRACT
+                entry["img"] = write_pictures(out_dir, rel, art.get("images"))
+                entry["imgBytes"] = sum(len(b) for b in (art.get("images") or {}).values())
             idx["articles"].append(entry)
             idx["trying"].pop(key, None)
             done["built"] += 1
@@ -323,7 +345,9 @@ def run(data_dir, out_dir, now, days=14, batch=15, fetch=None, build=None, log=p
         if art and rep.get("chars", 0) >= 200 and not (rep.get("partial") and rep.get("chars", 0) < THIN):
             rel = "%s/%s.json" % ((a.get("date") or "")[:7] or "undated", a["id"])
             write_text(os.path.join(raw, rel), a["id"], art, a, rep.get("chars", 0), rep.get("partial"))
-            a.update({"file": rel, "chars": rep.get("chars", 0), "pages": len(rep.get("pages") or []), "partial": bool(rep.get("partial")), "built": now})
+            a.update({"file": rel, "chars": rep.get("chars", 0), "pages": len(rep.get("pages") or []), "partial": bool(rep.get("partial")), "built": now,
+                      "pics": rep.get("pictures", 0), "img": write_pictures(out_dir, rel, art.get("images")),
+                      "imgBytes": sum(len(b) for b in (art.get("images") or {}).values())})
             a.pop("why", None)
             a.pop("clean", None)
             done["again"]["better"] += 1
