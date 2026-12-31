@@ -98,6 +98,9 @@ PROPS = {
     "jp": "Title JP", "en": "Title EN", "url": "URL", "source": "Source", "author": "Author",
     "published": "Published", "summary": "Summary", "hook": "Hook", "category": "Category",
     "difficulty": "Difficulty", "length": "Length", "vocab": "Key Vocab", "read": "Read", "added": "Added",
+    # Added 2026-12: the best articles (a checkbox and why), the kind of writing and the subject.
+    # Airtable never had these, so rows read from the fallback come without them.
+    "award": "Award", "award_note": "Award note", "type": "Type", "topic": "Topic",
 }
 PAGE_ID = re.compile(r"^[0-9a-f]{32}$")
 
@@ -134,6 +137,7 @@ def row_from_page(page):
     # Articles that began in Airtable keep that id, so read marks and links made before the move still match.
     row = dict({"id": _value(props.get("Airtable ID")) or page["id"].replace("-", "")}, **row)
     row["read"] = bool(row.get("read"))
+    row["award"] = bool(row.get("award"))
     row["added"] = _utc(row.get("added"))
     return row
 

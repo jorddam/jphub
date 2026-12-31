@@ -35,6 +35,7 @@ console.log(`${files.length} scripts parsed`);
 const { run } = await import("./harness.js");
 await import("./points.test.js");
 await import("./view.test.js");
+await import("./filters.test.js");
 const results = await run();
 for (const r of results) {
   if (r.ok) console.log("✓ " + r.name);

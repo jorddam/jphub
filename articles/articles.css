@@ -8,14 +8,29 @@
 .art h3 a:hover { text-decoration: underline; }
 .art .en { font-size: 14px; }
 .art .hook { margin: 0; font-size: 14px; color: var(--ink); opacity: 0.88; }
+/* An awarded article: a mark among the tags, an edge on the card, and why it earned it, set apart from the hook. */
+.art.awarded { border-left: 3px solid var(--warn); padding-left: 14px; }
+.tag.award { color: var(--warn); border-color: var(--warn); }
+.art .awardnote { margin: 0; padding-left: 10px; border-left: 2px solid var(--warn); font-size: 13px; font-style: italic; color: var(--muted); }
+.art .awardnote .star { color: var(--warn); font-style: normal; margin-right: 6px; }
 .art .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .art details summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .art .vocab { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 14.5px; }
 .art .foot2 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+/* The two pickers are selects, not sixteen chips: on a phone they sit side by side on one row and open the system's own list. */
+.picks { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.pick { width: auto; flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 5px 10px; border-radius: 999px; background: var(--panel); color: var(--muted); font-size: 14px; cursor: pointer; text-overflow: ellipsis; }
+.pick.on { color: var(--ink); border-color: var(--ink); }
+.picks .linkish { padding: 4px 2px; white-space: nowrap; }
+@media (max-width: 480px) {
+  .picks { flex: 1 1 100%; }
+  .pick { flex: 1 1 40%; }      /* half the row each; the reset link goes under them, so a chosen name is not cut short */
+}
 .search { width: auto; flex: 1 1 180px; max-width: 320px; padding: 6px 12px; }
 .more { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 6px 0 2px; }
 .luckyh { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.luckyh .linkish { background: none; border: 0; padding: 0 0 8px; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.luckyh .linkish { padding-bottom: 8px; }
 .luckyone { padding-bottom: 20px; border-bottom: 1px solid var(--rule); }
 /* Holding a title opens our own menu, so the system's link preview and text selection stay off the title. */
 .art h3, .art h3 a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

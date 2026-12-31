@@ -229,7 +229,9 @@ class Articles(Base):
         self.assertEqual(articles_snapshot.run(self.dir, feed, "2026-11-22T13:00:00Z"), [])
         self.assertEqual(feed.since, "2026-10-01")     # after that, this month and last
         with open(os.path.join(self.dir, "snapshots", "articles", "index.json"), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["months"], [{"month": "2026-10", "count": 1}, {"month": "2026-11", "count": 2}])
+            index = json.load(f)
+        self.assertEqual(index["months"], [{"month": "2026-10", "count": 1}, {"month": "2026-11", "count": 2}])
+        self.assertEqual(index["fields"], articles_snapshot.FIELDS)
 
     def test_articles_the_feed_no_longer_has_are_kept(self):
         import articles_snapshot
@@ -258,6 +260,130 @@ class Articles(Base):
         with open(os.path.join(self.dir, "snapshots", "articles", "index.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["months"], [{"month": "2026-11", "count": 3}])
 
+    def index(self):
+        with open(os.path.join(self.dir, "snapshots", "articles", "index.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def month(self, month):
+        with open(os.path.join(self.dir, "snapshots", "articles", month + ".json"), encoding="utf-8") as f:
+            return json.load(f)["records"]
+
+    def old_files(self, index):
+        """Month files as they were before the award, type and topic fields: an index with no "fields"."""
+        out = os.path.join(self.dir, "snapshots", "articles")
+        os.makedirs(out)
+        old = [{"id": "old", "added": "2026-06-03T11:00:00.000Z", "read": True, "hook": "before"},
+               {"id": "gone", "added": "2026-06-02T11:00:00.000Z", "read": False}]
+        with open(os.path.join(out, "2026-06.json"), "w", encoding="utf-8") as f:
+            json.dump({"month": "2026-06", "records": old}, f)
+        if index is not None:
+            with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
+                json.dump(index, f)
+
+    class Since:                            # a feed that answers by date, as Notion does
+        def __init__(self, records):
+            self.records, self.asked = records, []
+
+        def list_since(self, iso):
+            self.asked.append(iso)
+            return [dict(r) for r in self.records if r["added"][:10] >= iso]
+
+    def test_files_from_before_the_new_fields_are_copied_in_full_once(self):
+        import articles_snapshot
+        self.old_files({"months": [{"month": "2026-06", "count": 2}]})
+        self.assertTrue(articles_snapshot.needs_full(self.dir))
+        feed = self.Since([
+            {"id": "old", "added": "2026-06-03T11:00:00.000Z", "read": True, "hook": "rewritten", "award": True,
+             "award_note": "Why.", "type": "ルポ / Reportage", "topic": "土地・歴史 / Places & history"},
+            {"id": "new", "added": "2026-11-22T11:00:00.000Z", "read": False, "award": False, "type": "エッセイ / Essay"}])
+        self.assertEqual(articles_snapshot.run(self.dir, feed, NOW), ["2026-06", "2026-11"])
+        old, gone = self.month("2026-06")
+        self.assertEqual((old["hook"], old["award"], old["type"]), ("rewritten", True, "ルポ / Reportage"))
+        self.assertEqual(gone["id"], "gone")           # the feed no longer has it: kept as it was
+        self.assertEqual(self.index()["fields"], articles_snapshot.FIELDS)
+        self.assertFalse(articles_snapshot.needs_full(self.dir))
+        # Only once: the runs after it look at this month and last again.
+        self.assertEqual(articles_snapshot.run(self.dir, feed, "2026-11-22T13:00:00Z"), [])
+        self.assertEqual(feed.asked, ["2000-01-01", "2026-10-01"])
+
+    def test_the_one_full_copy_ends_even_when_the_feed_has_no_new_fields(self):
+        import articles_snapshot
+        for index in ({"months": []}, {"months": [], "fields": "?"}, ["not an index"]):
+            shutil.rmtree(os.path.join(self.dir, "snapshots"), ignore_errors=True)
+            self.old_files(index)
+            # Stands in for the Airtable fallback: its rows have no award, type or topic at all.
+            feed = self.Since([{"id": "old", "added": "2026-06-03T11:00:00.000Z", "read": True}])
+            articles_snapshot.run(self.dir, feed, NOW)
+            articles_snapshot.run(self.dir, feed, NOW)
+            articles_snapshot.run(self.dir, self.Since([]), NOW)
+            self.assertEqual(feed.asked, ["2000-01-01", "2026-10-01"])
+            self.assertEqual(self.index(), {"months": [{"month": "2026-06", "count": 2}], "fields": articles_snapshot.FIELDS})
+
+    def test_a_full_copy_that_fails_is_tried_again(self):
+        import articles_snapshot
+        self.old_files({"months": [{"month": "2026-06", "count": 2}]})
+
+        class Down:
+            def list_since(self, iso):
+                raise SystemExit("Notion answered 502")
+        with self.assertRaises(SystemExit):
+            articles_snapshot.run(self.dir, Down(), NOW)
+        self.assertTrue(articles_snapshot.needs_full(self.dir))
+        self.assertEqual(len(self.month("2026-06")), 2)
+
+    def test_a_full_copy_on_request(self):
+        import articles_snapshot
+        rows = [{"id": "old", "added": "2026-06-03T11:00:00.000Z", "read": False, "summary": "first"},
+                {"id": "new", "added": "2026-11-22T11:00:00.000Z", "read": False}]
+        articles_snapshot.run(self.dir, self.Since(rows), NOW)
+        # An old row is rewritten in Notion. The usual run does not reach back to June; a full one does.
+        rows[0]["summary"] = "second"
+        feed = self.Since(rows)
+        self.assertEqual(articles_snapshot.run(self.dir, feed, NOW), [])
+        self.assertEqual(self.month("2026-06")[0]["summary"], "first")
+        self.assertEqual(articles_snapshot.run(self.dir, feed, NOW, full=True), ["2026-06"])
+        self.assertEqual(self.month("2026-06")[0]["summary"], "second")
+        self.assertEqual(feed.asked, ["2026-10-01", "2000-01-01"])
+        self.assertEqual(articles_snapshot.run(self.dir, feed, NOW), [])           # asking once is not a switch left on
+        self.assertEqual(feed.asked[-1], "2026-10-01")
+
+    def test_the_fallback_feed_does_not_wipe_fields_it_never_had(self):
+        import articles_snapshot
+        notion = {"id": "a", "added": "2026-11-22T11:00:00.000Z", "read": False, "award": True, "award_note": "Why.",
+                  "type": "評論 / Criticism", "topic": "本・ことば / Books & language"}
+        articles_snapshot.run(self.dir, self.Since([notion]), NOW)
+        airtable = {"id": "a", "added": "2026-11-22T11:00:00.000Z", "read": True}
+        self.assertEqual(articles_snapshot.run(self.dir, self.Since([airtable]), NOW), ["2026-11"])
+        self.assertEqual(self.month("2026-11"), [dict(notion, read=True)])
+        # Notion itself clearing a value does clear it: its rows always carry every field.
+        articles_snapshot.run(self.dir, self.Since([dict(notion, award=False, award_note=None)]), NOW)
+        self.assertEqual((self.month("2026-11")[0]["award"], self.month("2026-11")[0]["award_note"]), (False, None))
+
+    def test_run_py_takes_full_and_says_which_kind_of_run_it_was(self):
+        import contextlib
+        import io
+        import run as jobs_run
+        asked = []
+
+        class Feed:
+            def list_since(self, iso):
+                asked.append(iso)
+                return [{"id": "a", "added": "2026-11-22T11:00:00.000Z", "read": False}]
+        real = jobs_run.adapters
+        jobs_run.adapters = lambda args: (None, Feed())
+        try:
+            said = []
+            for argv in (["articles", "--data", self.dir], ["articles", "--data", self.dir],
+                         ["articles", "--data", self.dir, "--full"]):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(jobs_run.main(argv), 0)
+                said.append(json.loads(out.getvalue())["full"])
+        finally:
+            jobs_run.adapters = real
+        self.assertEqual(said, [True, False, True])       # the first run of all, a usual run, a run with --full
+        self.assertEqual([a == "2000-01-01" for a in asked], [True, False, True])
+
     def test_a_read_mark_lands_in_the_hub_copy_when_airtable_has_let_go(self):
         os.makedirs(os.path.join(self.dir, "outbox", "pending"))
         os.makedirs(os.path.join(self.dir, "snapshots", "articles"))
@@ -277,9 +403,13 @@ class Articles(Base):
             self.assertTrue(json.load(f)["records"][0]["read"])
 
 
-def notion_page(page_id, title, added, airtable_id="", read=False):
+def notion_page(page_id, title, added, airtable_id="", read=False, award=None, kind=None, topic=None):
     text = lambda v: [{"plain_text": v}] if v else []
     return {"object": "page", "id": page_id, "properties": {
+        "Award": {"type": "checkbox", "checkbox": bool(award)},
+        "Award note": {"type": "rich_text", "rich_text": text(award)},
+        "Type": {"type": "select", "select": {"name": kind} if kind else None},
+        "Topic": {"type": "select", "select": {"name": topic} if topic else None},
         "Title JP": {"type": "title", "title": [{"plain_text": title[:1]}, {"plain_text": title[1:]}]},
         "Title EN": {"type": "rich_text", "rich_text": text("English")},
         "URL": {"type": "url", "url": "https://example.jp/a"},
@@ -318,7 +448,8 @@ class Notion(Base):
         return feed, calls
 
     def test_pages_become_article_rows(self):
-        pages = [notion_page("11111111-2222-3333-4444-555555555555", "題名", "2026-12-08T06:12:00.000-05:00", "recOld", True),
+        pages = [notion_page("11111111-2222-3333-4444-555555555555", "題名", "2026-12-08T06:12:00.000-05:00", "recOld", True,
+                             award="A rare look inside.", kind="ルポ / Reportage", topic="仕事・社会 / Work & society"),
                  notion_page("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "新しい", "2026-12-09T11:05:00.000+00:00"),
                  notion_page("99999999-bbbb-cccc-dddd-eeeeeeeeeeee", "三つ目", "2026-12-09T11:05:00.000Z")]
         feed, calls = self.feed(pages)
@@ -330,7 +461,10 @@ class Notion(Base):
             "id": "recOld", "jp": "題名", "en": "English", "url": "https://example.jp/a", "source": "オモコロ",
             "author": None, "published": "2026-12-01", "summary": "S", "hook": "H", "category": "エッセイ / Essay",
             "difficulty": "N2", "length": None, "vocab": "語（ご） - word", "read": True,
-            "added": "2026-12-08T11:12:00.000Z"})
+            "added": "2026-12-08T11:12:00.000Z", "award": True, "award_note": "A rare look inside.",
+            "type": "ルポ / Reportage", "topic": "仕事・社会 / Work & society"})
+        # A row not filled in yet: no award, and nothing for the page to show as type or topic.
+        self.assertEqual([rows[1][k] for k in ("award", "award_note", "type", "topic")], [False, None, None, None])
         # An article that never was in Airtable is known by its Notion page id.
         self.assertEqual([r["id"] for r in rows[1:]], ["aaaaaaaabbbbccccddddeeeeeeeeeeee", "99999999bbbbccccddddeeeeeeeeeeee"])
         self.assertEqual(list(rows[0]), list(rows[1]))

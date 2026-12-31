@@ -15,6 +15,11 @@
   <header id="top"></header>
   <div class="toolbar">
     <div class="chips" id="filters" role="group" aria-label="表示"></div>
+    <div class="picks" role="group" aria-label="絞り込み">
+      <select class="input pick" id="ftype" aria-label="種類"></select>
+      <select class="input pick" id="ftopic" aria-label="話題"></select>
+      <button class="linkish" id="reset" type="button" hidden>絞り込みを解除</button>
+    </div>
     <button class="btn lucky" id="lucky" type="button">ランダムに一本</button>
     <input class="input search" id="q" type="search" placeholder="すべての記事を検索" aria-label="すべての記事を検索" autocomplete="off">
     <span class="count" id="count"></span>

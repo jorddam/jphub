@@ -3,6 +3,8 @@
   python jobs/run.py snapshot --data <data repo folder>
   python jobs/run.py outbox   --data <data repo folder>
   python jobs/run.py steam    --data <data repo folder>
+  python jobs/run.py articles --data <data repo folder> [--full]
+                              (--full reads the whole archive again, not only this month and last)
   python jobs/run.py publish  --data <data repo folder> --out <folder> [--gyokan <gyokan.json>]
                               (the encrypted read-only copy; the passphrase comes from VIEW_PASSPHRASE)
   python jobs/run.py reader   --data <data repo folder> --out <data repo folder>/snapshots/reader --text [--plan]
@@ -64,6 +66,7 @@ def main(argv=None):
     p.add_argument("--text", action="store_true", help="reader: text-only JSON copies (no pictures) instead of EPUBs; --out is then snapshots/reader")
     p.add_argument("--days", type=int, default=int(os.environ.get("READER_DAYS") or 14), help="reader: how far back to look")
     p.add_argument("--batch", type=int, default=int(os.environ.get("READER_BATCH") or 15), help="reader: most articles per run")
+    p.add_argument("--full", action="store_true", help="articles: copy the whole archive again, so changes to old rows arrive")
     p.add_argument("--gyokan", help="publish: Gyokan's sync file, if it should be included")
     args = p.parse_args(argv)
     now = now_iso()
@@ -110,7 +113,9 @@ def main(argv=None):
         if isinstance(articles, FixtureArticles) or articles is None:
             print(json.dumps({"skipped": "needs NOTION_TOKEN"}))
         else:
-            print(json.dumps({"from": type(articles).__name__, "months": articles_snapshot.run(args.data, articles, now)}))
+            full = args.full or articles_snapshot.needs_full(args.data)     # asked for, or the files predate a field
+            print(json.dumps({"from": type(articles).__name__, "full": full,
+                              "months": articles_snapshot.run(args.data, articles, now, full=full)}))
     elif args.job == "snapshot":
         changed = library_snapshot.run(args.data, sheet, now)
         print(json.dumps({"changed": changed}, ensure_ascii=False))

@@ -12,7 +12,7 @@ settings/               tokens and manual sync
 lib/                    shared code: page helpers, data access, library model, notes, AI call
 jobs/                   Python jobs run by GitHub Actions (snapshot, outbox, steam, articles, reader, publish) + tests
 deploy/data-repo/       workflow files to copy into the private data repo
-tools/                  local dev server and sample-data builder
+tools/                  local dev server and sample-data builder (sample_articles.py: the articles)
 ```
 
 ## Run locally
@@ -40,6 +40,10 @@ decrypts them on the device and hides everything that writes. The format is desc
 
 Gyokan's 記事 tab shows this hub's `articles/` page in a frame, the same way its ハブ tab shows the home page; the hub signs in
 by itself there. The page's ランダムに一本 button draws one article from the whole history and shows its card first.
+
+The page narrows the history by ★ 受賞 (the archive's Award box), 種類 (Type) and 話題 (Topic), together with 未読 and the search;
+with any of them on, the button draws from the articles that match. The `articles` job reads only this month and last on a
+usual run. To bring in changes to older rows, run it with `--full` (in the data repo: Actions → articles → Run workflow → full).
 
 The `reader` job (reading copies of each article as one-article EPUBs on the data repo's `reader` branch, for a shelf inside
 Gyokan) is no longer used: its workflow in the data repo was switched off on 2026-12-12. The code and the branch are left as they were.
