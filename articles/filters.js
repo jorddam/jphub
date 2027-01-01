@@ -49,6 +49,13 @@ export function facets(records, s) {
   };
 }
 
+// The list by the day each article was added, in the order given: [["2026-12-16", [records]], ...].
+export function byDay(records) {
+  const days = new Map();
+  for (const r of records) { const d = (r.added || "").slice(0, 10); if (!days.has(d)) days.set(d, []); days.get(d).push(r); }
+  return [...days];
+}
+
 // One article from the list at random; not the one drawn last, unless it is the only one.
 export function pick(list, last, random = Math.random) {
   const pool = list.length > 1 && last ? list.filter(r => r.id !== last.id) : list;

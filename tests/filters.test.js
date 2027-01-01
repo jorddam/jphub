@@ -1,7 +1,7 @@
 // The articles page's filters (articles/filters.js): what each one keeps, the counts beside them, and the draw.
 
 import { test, eq, ok } from "./harness.js";
-import { TYPES, TOPICS, ja, matches, narrowed, active, passes, choices, facets, pick } from "../articles/filters.js";
+import { TYPES, TOPICS, ja, matches, narrowed, active, passes, choices, facets, byDay, pick } from "../articles/filters.js";
 
 const [ESSAY, REPORT] = TYPES, [FOOD, FAMILY] = TOPICS;
 const recs = [
@@ -73,4 +73,10 @@ test("filters: the draw stays inside the list and does not repeat", () => {
   eq(pick([recs[0]], recs[0]).id, "a", "the only match may come again");
   eq(pick([], recs[0]), null);
   eq(pick(list, null, () => 0.99).id, "c");
+});
+
+test("filters: the list by day keeps the order it was given", () => {
+  const list = [{ id: "a", added: "2026-12-16T11:02:00Z" }, { id: "b", added: "2026-12-16T11:01:00Z" }, { id: "c", added: "2026-12-15T11:00:00Z" }, { id: "d" }];
+  eq(byDay(list).map(([d, l]) => d + ":" + ids(l)), ["2026-12-16:ab", "2026-12-15:c", ":d"]);
+  eq(byDay([]), []);
 });
