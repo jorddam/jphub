@@ -2,7 +2,7 @@ import { h, $, clear, topbar, setSync, ago, toast, local, setLocal } from "../li
 import * as data from "../lib/data.js";
 import { loadArticles, articlesDue, fetchNewArticles, loadArticleMonths, loadArticleMonth, loadReaderIndex, loadReaderCopy } from "../lib/sources.js";
 import { taskMenu, holdFor } from "../lib/tasks.js";
-import { ja, narrowed, active, facets, pick as drawFrom } from "./filters.js";
+import { ja, narrowed, active, facets, byDay, pick as drawFrom } from "./filters.js";
 
 topbar("articles");
 
@@ -11,7 +11,11 @@ topbar("articles");
 const NONE = { filter: "all", q: "", award: false, type: "", topic: "" };
 const state = { ...NONE };
 let feed = { records: [] };
-// The history beyond this month and last: the months on hand, and the ones opened so far.
+// The list is every article on record, newest day first. The page opens on this month and last (the two files
+// the home page keeps as well), and the earlier months are read straight after, without being asked.
+// The cards are not all built at once: the first days are, and more are added as the end of the list comes near
+// (see list()), so nine hundred cards cost nothing until they are scrolled to. An article's text is read only when
+// it is opened (readInGyokan).
 let months = [];
 const older = new Map();      // month -> records
 const nextMonth = () => months.find(m => !(feed.months || []).includes(m.month) && !older.has(m.month));
@@ -163,14 +167,19 @@ async function openMonth(month) {
   older.set(month, await loadArticleMonth(month));
 }
 let opening = null;           // the read under way; a second caller waits for the same one
-function openMore(all) {
+// Reads every month not on the page yet, together. quiet: it was not asked for (the page does it on opening), so a
+// failure is not announced; the end of the list offers to try again.
+function openRest(quiet) {
   if (opening) return opening;
   opening = Promise.resolve().then(async () => {
     try {
-      do { const m = nextMonth(); if (!m) break; await openMonth(m.month); } while (all);
+      const rest = months.filter(m => !(feed.months || []).includes(m.month) && !older.has(m.month));
+      const done = await Promise.allSettled(rest.map(m => openMonth(m.month)));
+      const bad = done.find(d => d.status === "rejected");
+      if (bad) throw bad.reason;
     } catch (e) {
       console.error(e);
-      toast("読み込めませんでした。少ししてからもう一度。");
+      if (!quiet) toast("読み込めませんでした。少ししてからもう一度。");
     }
     opening = null;
     render();
@@ -178,26 +187,18 @@ function openMore(all) {
   render();
   return opening;
 }
-// Every month on the page. False when some could not be read (openMore has said so).
+// Every month on the page. False when some could not be read (openRest has said so).
 async function openAll() {
-  for (let had = -1; nextMonth() && older.size !== had;) { had = older.size; await openMore(true); }
+  if (opening) await opening;          // the read under way may be the quiet one: ask once more, aloud
+  if (nextMonth()) await openRest(false);
   return !nextMonth();
 }
 
-function moreButton() {
-  const m = nextMonth();
-  if (!m) return null;
-  const [y, mo] = m.month.split("-").map(Number);
-  return h("div", { class: "more" },
-    h("button", { class: "btn", type: "button", disabled: opening ? "" : null, text: opening ? "読み込み中…" : `${y}年${mo}月の記事（${m.count}本）`, onclick: () => openMore(false) }),
-    h("button", { class: "btn", type: "button", disabled: opening ? "" : null, text: "すべての月を開く", onclick: () => openMore(true) }));
-}
-
-// A filter was changed. The ones that look through the whole history open every month first, as a search does.
-const wide = () => narrowed(state) || !!state.q.trim();
+// A filter was changed. The list starts again from its first days; months still missing are asked for again.
 function set(change) {
   Object.assign(state, change);
-  if (wide() && nextMonth()) openMore(true); else render();
+  span = FIRST;
+  if (nextMonth() && !opening) openRest(false); else render();
 }
 const chip = (label, n, on, change) => h("button", { class: "chip", type: "button", "aria-pressed": String(on), onclick: () => set(change) },
   label, h("span", { class: "n", text: n }));
@@ -216,9 +217,73 @@ $("#ftype").addEventListener("change", e => set({ type: e.target.value }));
 $("#ftopic").addEventListener("change", e => set({ topic: e.target.value }));
 $("#reset").addEventListener("click", () => { $("#q").value = ""; set(NONE); });
 
+// The days on the page. Building every card at once is slow on an iPad, so the list builds FIRST days and adds STEP
+// more each time its end comes within a couple of screens (or the button there is pressed).
+const FIRST = 8, STEP = 12;
+let span = FIRST;             // days wanted on the page
+let dayList = [];             // [day, records] for everything that passes the filters
+// Sections already built, by day, with what they were built from. A section is kept while its articles are
+// unchanged, so marking one article read or a month arriving does not rebuild the page or close an open 単語 list.
+const made = new Map();
+function keep(key, from, build) {
+  const sig = JSON.stringify(from), had = made.get(key);
+  if (had?.sig === sig) return had.el;
+  const el = build();
+  made.set(key, { sig, el });
+  return el;
+}
+function daySection(d, list) {
+  const date = new Date(d + "T12:00:00");
+  const label = isNaN(date) ? d : `${date.getMonth() + 1}月${date.getDate()}日（${"日月火水木金土"[date.getDay()]}）`;
+  return h("section", {}, h("h2", { class: "dayh", text: `${label} · ${list.filter(r => r.read).length}/${list.length} 既読` }),
+    h("div", { class: "arts" }, list.map(card)));
+}
+const nearEnd = "IntersectionObserver" in window
+  ? new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) grow(); }, { rootMargin: "1600px 0px" }) : null;
+function grow() {
+  if (span >= dayList.length) return;
+  span = Math.min(span, dayList.length) + STEP;
+  list();
+}
+// What stands after the last day: more days to build, months still arriving, or months that could not be read.
+function foot() {
+  if (span < dayList.length) {
+    const el = h("div", { class: "more" }, h("button", { class: "btn", type: "button", text: "続きを表示", onclick: grow }));
+    nearEnd?.observe(el);
+    return el;
+  }
+  if (opening) return dayList.length ? h("p", { class: "empty", text: "以前の記事を読み込み中…" }) : null;
+  if (nextMonth()) return h("div", { class: "more" },
+    h("button", { class: "btn", type: "button", text: "以前の記事を読み込む", onclick: () => openRest(false) }));
+  return null;
+}
+function list(all = withPending(everything()), f = facets(all, state)) {
+  dayList = byDay(f.shown);
+  const head = dayList.slice(0, span), want = [];
+  if (lucky) {
+    const rec = all.find(r => r.id === lucky.id) || withPending([lucky])[0];
+    want.push(keep("lucky", [rec, !!copyOf(rec), luckyWithin], () => h("section", { class: "luckyone" },
+      h("div", { class: "luckyh" }, h("h2", { class: "dayh", text: luckyWithin ? "ランダムの一本（絞り込みの中から）" : "ランダムの一本" }),
+        h("button", { class: "linkish", type: "button", text: "閉じる", onclick: () => { lucky = null; render(); } })),
+      h("div", { class: "arts" }, card(rec)))));
+  }
+  if (!dayList.length) want.push(h("p", { class: "empty", text: opening ? "読み込み中…" : nextMonth() ? "以前の記事を読み込めませんでした。"
+    : state.q.trim() ? "見つかりませんでした。" : narrowed(state) ? "条件に合う記事はありません。" : f.all ? "未読はありません。" : "記事がまだありません。" }));
+  for (const [d, recs] of head) want.push(keep(d, recs.map(r => [r, !!copyOf(r)]), () => daySection(d, recs)));
+  nearEnd?.disconnect();
+  const end = foot();
+  if (end) want.push(end);
+  // Put the page in this order, moving only what is out of place.
+  const days = $("#days");
+  want.forEach((el, i) => { if (days.children[i] !== el) days.insertBefore(el, days.children[i] || null); });
+  while (days.children.length > want.length) days.lastElementChild.remove();
+  const on = new Set(head.map(([d]) => d));
+  for (const key of made.keys()) if (key !== "lucky" ? !on.has(key) : !lucky) made.delete(key);
+}
+
 function render() {
   const all = withPending(everything());
-  const f = facets(all, state), shown = f.shown;
+  const f = facets(all, state);
   clear($("#filters")).append(
     chip("すべて", f.all, state.filter === "all", { filter: "all" }),
     chip("未読", f.unread, state.filter === "unread", { filter: "unread" }),
@@ -228,28 +293,9 @@ function render() {
   $("#reset").hidden = !active(state);
   $("#lucky").textContent = active(state) ? "この中からランダムに一本" : "ランダムに一本";
   $("#count").textContent = feed.at ? `取得 ${ago(feed.at)}` : "";
-  const days = clear($("#days"));
-  if (lucky) {
-    days.append(h("section", { class: "luckyone" },
-      h("div", { class: "luckyh" }, h("h2", { class: "dayh", text: luckyWithin ? "ランダムの一本（絞り込みの中から）" : "ランダムの一本" }),
-        h("button", { class: "linkish", type: "button", text: "閉じる", onclick: () => { lucky = null; render(); } })),
-      h("div", { class: "arts" }, card(all.find(r => r.id === lucky.id) || withPending([lucky])[0]))));
-  }
-  if (!shown.length) days.append(h("p", { class: "empty", text: opening && wide() ? "読み込み中…" : state.q.trim() ? "見つかりませんでした。"
-    : narrowed(state) ? "条件に合う記事はありません。" : f.all ? "未読はありません。" : "記事がまだありません。" }));
-  const byDay = new Map();
-  for (const r of shown) { const d = (r.added || "").slice(0, 10); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(r); }
-  for (const [d, list] of byDay) {
-    const date = new Date(d + "T12:00:00");
-    const label = isNaN(date) ? d : `${date.getMonth() + 1}月${date.getDate()}日（${"日月火水木金土"[date.getDay()]}）`;
-    days.append(h("section", {}, h("h2", { class: "dayh", text: `${label} · ${list.filter(r => r.read).length}/${list.length} 既読` }),
-      h("div", { class: "arts" }, list.map(card))));
-  }
-  const more = moreButton();
-  if (more) days.append(more);
+  list(all, f);
 }
 
-// Searching looks through the whole history, so it opens every month first.
 let searchTimer = 0;
 $("#q").addEventListener("input", e => {
   state.q = e.target.value;
@@ -271,8 +317,8 @@ async function load() {
     await Promise.all([...older.keys()].map(m => openMonth(m).catch(() => null)));
     // The article drawn at random is read again too, wherever its month is kept, so a read mark shows on its card.
     if (lucky) lucky = (await recordsOf(monthOfRec(lucky), true).catch(() => [])).find(r => r.id === lucky.id) || lucky;
-    // A filter chosen before the list of months arrived still gets the whole history.
-    if (wide() && nextMonth()) openMore(true); else render();
+    // The earlier months, so the list runs back to the first article. Asked for again on each load until they are all here.
+    if (nextMonth() && !opening) openRest(true); else render();
     showSync();
   } catch (e) {
     console.error(e);
